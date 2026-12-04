@@ -110,11 +110,12 @@ jobs:
 
   compose-smoke:
     runs-on: ubuntu-latest
-    env:
-      POSTGRES_PASSWORD: helpdesk-ci-database-password
-      SETUP_TOKEN: helpdesk-ci-first-admin-token
     steps:
       - uses: actions/checkout@v7
+      - name: Generate isolated test credentials
+        run: |
+          echo "POSTGRES_PASSWORD=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "SETUP_TOKEN=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
       - name: Validate production Compose configuration
         run: docker compose config --quiet
       - name: Build and start production stack
