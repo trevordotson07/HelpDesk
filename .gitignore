@@ -1,0 +1,14 @@
+node_modules/
+.pnpm-store/
+**/dist/
+**/data/attachments/
+.env
+.env.*
+!.env.example
+!.env.production.example
+*.log
+.DS_Store
+
+# Local-only design references superseded by the active Untitled UI direction.
+/Snow-UI-System-Reference-Guide.md
+/Snow-UI-System-Reference-Pack.zip

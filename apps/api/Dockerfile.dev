@@ -1,0 +1,14 @@
+FROM node:24-bookworm-slim
+
+WORKDIR /workspace
+RUN corepack enable
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/api/package.json apps/api/package.json
+COPY apps/web/package.json apps/web/package.json
+RUN pnpm install --frozen-lockfile --ignore-scripts
+
+COPY apps/api apps/api
+COPY apps/web apps/web
+
+EXPOSE 3000 5173

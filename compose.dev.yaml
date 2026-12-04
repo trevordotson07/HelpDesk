@@ -1,0 +1,87 @@
+# Local development stack only. Production Compose packaging is a later milestone.
+services:
+  database:
+    image: postgres:18.7-bookworm
+    environment:
+      POSTGRES_DB: helpdesk
+      POSTGRES_USER: helpdesk
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-helpdesk_dev_only}
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile.dev
+    command: ["pnpm", "--filter", "@helpdesk/api", "dev"]
+    working_dir: /workspace
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      SETUP_TOKEN: ${SETUP_TOKEN:?Set a random SETUP_TOKEN in .env before starting the development stack}
+      TOTP_ENCRYPTION_KEY: ${TOTP_ENCRYPTION_KEY:-}
+      MFA_ISSUER: ${MFA_ISSUER:-HelpDesk}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
+      ATTACHMENT_STORAGE_DIR: /var/lib/helpdesk/attachments
+      ATTACHMENT_MAX_BYTES: ${ATTACHMENT_MAX_BYTES:-10485760}
+      ATTACHMENT_ALLOWED_TYPES: "${ATTACHMENT_ALLOWED_TYPES:-*}"
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-HelpDesk <no-reply@localhost>}
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:5173}
+      EMAIL_NOTIFY_NEW_TICKETS: ${EMAIL_NOTIFY_NEW_TICKETS:-true}
+      EMAIL_NOTIFY_PUBLIC_REPLIES: ${EMAIL_NOTIFY_PUBLIC_REPLIES:-true}
+      EMAIL_NOTIFY_RESOLVED: ${EMAIL_NOTIFY_RESOLVED:-true}
+      EMAIL_NOTIFY_CLOSED: ${EMAIL_NOTIFY_CLOSED:-true}
+      RESOLVED_AUTO_CLOSE_HOURS: ${RESOLVED_AUTO_CLOSE_HOURS:-24}
+      CANCELLED_AUTO_CLOSE_HOURS: ${CANCELLED_AUTO_CLOSE_HOURS:-24}
+      AUTO_CLOSE_CHECK_INTERVAL_SECONDS: ${AUTO_CLOSE_CHECK_INTERVAL_SECONDS:-60}
+      RETENTION_CHECK_INTERVAL_SECONDS: ${RETENTION_CHECK_INTERVAL_SECONDS:-3600}
+      DATABASE_URL: postgresql://helpdesk:${POSTGRES_PASSWORD:-helpdesk_dev_only}@database:5432/helpdesk
+    depends_on:
+      database:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health/ready').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - .:/workspace
+      - /workspace/node_modules
+      - /workspace/apps/api/node_modules
+      - /workspace/apps/web/node_modules
+      - ${ATTACHMENT_STORAGE_HOST_DIR:-./data/attachments}:/var/lib/helpdesk/attachments
+    init: true
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile.dev
+    command: ["pnpm", "--filter", "@helpdesk/web", "dev", "--", "--host", "0.0.0.0"]
+    working_dir: /workspace
+    environment:
+      VITE_API_PROXY_TARGET: http://api:3000
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "5173:5173"
+    volumes:
+      - .:/workspace
+      - /workspace/node_modules
+      - /workspace/apps/api/node_modules
+      - /workspace/apps/web/node_modules
+    init: true
+
+volumes:
+  postgres_data:

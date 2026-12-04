@@ -1,0 +1,37 @@
+{
+  "name": "@helpdesk/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "test": "node --import tsx --test test/*.test.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/main.js",
+    "test:postgres": "node --import tsx --test test/postgres-integration.test.ts",
+    "test:ticket-workflow": "node --import tsx --test test/ticket-workflow.test.ts test/notifications.test.ts test/admin-settings.test.ts test/forms.test.ts test/dashboard.test.ts test/appearance.test.ts test/people.test.ts test/account-invitations.test.ts test/password-reset.test.ts test/saved-replies.test.ts test/permissions.test.ts test/admin-roles.test.ts test/authorization.test.ts test/teams.test.ts test/retention.test.ts test/sla-calendar.test.ts test/sla-alerts.test.ts test/satisfaction.test.ts test/registration.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "files": [
+    "dist/",
+    "migrations/"
+  ],
+  "dependencies": {
+    "@nestjs/authentication": "^0.1.8",
+    "@nestjs/common": "^12.0.0",
+    "@nestjs/core": "^12.0.0",
+    "@nestjs/platform-express": "^12.0.0",
+    "@nestjs/throttler": "^6.8.0",
+    "nodemailer": "^10.6.2",
+    "pg": "^8.16.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8.15.5",
+    "tsx": "^4.20.6",
+    "typescript": "^7.0.2"
+  }
+}

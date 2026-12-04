@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <meta name="setup-token" content="{{.Token}}">
+    <meta name="description" content="A local setup guide for HelpDesk: Tech Ticketing Platform.">
+    <title>HelpDesk setup</title>
+    <link rel="stylesheet" href="/assets/styles.css">
+    <script src="/assets/app.js" defer></script>
+  </head>
+  <body>
+    <div class="auth-page" id="page">
+      <header class="auth-topbar">
+        <a class="auth-brand" href="/" aria-label="HelpDesk setup home">
+          <span class="brand-mark" aria-hidden="true"><span></span></span>
+          <span class="auth-brand-copy"><strong>HelpDesk</strong><small>TECH TICKETING PLATFORM</small></span>
+        </a>
+        <button class="auth-theme-toggle" id="theme-toggle" type="button" aria-label="Switch to dark mode">
+          <svg class="theme-sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.2"></circle><path d="M10 1.8v2M10 16.2v2M18.2 10h-2M3.8 10h-2m14-5.8-1.4 1.4m-8.8 8.8-1.4 1.4m11.6 0-1.4-1.4M5.2 5.2 3.8 3.8"></path></svg>
+          <svg class="theme-moon" viewBox="0 0 20 20" aria-hidden="true"><path d="M16.9 12.7A7.4 7.4 0 0 1 7.3 3.1a7.5 7.5 0 1 0 9.6 9.6Z"></path></svg>
+        </button>
+      </header>
+
+      <main class="auth-main">
+        <section class="auth-card setup-card" aria-labelledby="setup-title">
+          <div class="auth-card-heading">
+            <span class="auth-kicker">GUIDED SETUP</span>
+            <h1 id="setup-title">Get HelpDesk ready</h1>
+            <p>Start a private, self-hosted ticketing app with Docker Compose.</p>
+          </div>
+
+          <section class="setup-status" aria-labelledby="runtime-heading">
+            <div class="setup-status-heading">
+              <span class="status-icon" aria-hidden="true">
+                <svg viewBox="0 0 20 20"><path d="M10 2.2 16 4.5v4.6c0 4.1-2.5 6.8-6 8.7-3.5-1.9-6-4.6-6-8.7V4.5l6-2.3Z"></path><path d="m7.3 9.7 1.8 1.8 3.8-3.8"></path></svg>
+              </span>
+              <div>
+                <h2 id="runtime-heading">Container runtime</h2>
+                <p id="runtime-message">Checking for Docker Compose…</p>
+              </div>
+              <span class="runtime-badge" id="runtime-badge">Checking</span>
+            </div>
+            <div class="runtime-actions" id="runtime-actions" hidden>
+              <button class="auth-primary-button" id="runtime-download" type="button">Download and open installer</button>
+              <button class="auth-secondary-button" id="runtime-launch" type="button" hidden>Launch runtime</button>
+              <a class="setup-link" id="runtime-guide" href="https://docs.docker.com/get-docker/" target="_blank" rel="noreferrer">Installation steps</a>
+            </div>
+            <p class="license-note" id="license-note" hidden></p>
+            <p class="runtime-note" id="runtime-note" hidden></p>
+          </section>
+
+          <form class="setup-form" id="start-form" hidden>
+            <div class="setup-form-heading">
+              <span class="auth-kicker">APP ADDRESS</span>
+              <p>localhost works only on this computer. For team access, enter this server’s LAN address, such as http://192.168.1.25:8080, using the Web port above. A public domain is optional and can be configured later with a reverse proxy.</p>
+            </div>
+            <label class="auth-field" for="app-url">Address users will open
+              <input id="app-url" name="appUrl" type="url" autocomplete="url" value="http://localhost:8080" required>
+            </label>
+            <label class="auth-field" for="app-port">Web port
+              <input id="app-port" name="port" type="number" min="1" max="65535" value="8080" required>
+            </label>
+            <button class="auth-primary-button setup-start" id="start-button" type="submit">Install and start HelpDesk</button>
+          </form>
+
+          <div class="setup-progress" id="setup-progress" role="status" aria-live="polite">
+            <span class="progress-dot" id="progress-dot" aria-hidden="true"></span>
+            <p id="progress-message">Your settings and ticket files stay on this server.</p>
+          </div>
+
+          <section class="setup-token" id="setup-token-panel" aria-labelledby="token-heading" hidden>
+            <div>
+              <span class="auth-kicker">FIRST ADMIN</span>
+              <h2 id="token-heading">Save your setup token</h2>
+              <p>Use this once when creating the first administrator. Keep it private.</p>
+            </div>
+            <div class="token-row">
+              <code id="setup-token"></code>
+              <button class="copy-button" id="copy-token" type="button">Copy</button>
+            </div>
+          </section>
+
+          <div class="setup-result" id="setup-result" hidden>
+            <a class="auth-primary-button" id="open-app" href="http://localhost:8080" target="_blank" rel="noreferrer">Open HelpDesk</a>
+            <button class="auth-secondary-button stop-button" id="stop-button" type="button" hidden>Stop HelpDesk</button>
+          </div>
+
+          <details class="setup-details" id="setup-details" hidden>
+            <summary>View recent output</summary>
+            <pre id="setup-logs"></pre>
+          </details>
+
+          <p class="auth-card-footnote">Local network access is available after setup. Internet access is optional and is not configured by this app.</p>
+        </section>
+        <footer class="setup-footer">HelpDesk runs on this server. Close this browser tab and the setup window when you are done. <a href="/assets/INTER-LICENSE.txt" target="_blank" rel="noreferrer">Inter font license</a>.</footer>
+      </main>
+    </div>
+  </body>
+</html>

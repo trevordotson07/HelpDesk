@@ -1,0 +1,12 @@
+.git
+.env
+.env.*
+.pnpm-store
+node_modules
+**/node_modules
+**/dist
+data
+**/data
+Snow-UI-System-Reference-Pack.zip
+.DS_Store
+*.log

@@ -1,0 +1,17 @@
+{
+  "name": "helpdesk-platform",
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "dev": "pnpm --filter @helpdesk/web dev",
+    "dev:untitled": "pnpm --filter untitled-ui-preview dev",
+    "dev:api": "pnpm --filter @helpdesk/api dev",
+    "build": "pnpm -r build",
+    "test": "pnpm --filter @helpdesk/api test",
+    "test:postgres": "pnpm --filter @helpdesk/api test:postgres",
+    "check:uui-contrast": "node scripts/check-uui-contrast.mjs",
+    "typecheck": "pnpm -r typecheck"
+  }
+}

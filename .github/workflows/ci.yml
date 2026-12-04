@@ -1,0 +1,212 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18.7-bookworm
+        env:
+          POSTGRES_DB: helpdesk_test
+          POSTGRES_USER: helpdesk
+          POSTGRES_PASSWORD: integration-test-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U helpdesk -d helpdesk_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      HELPDESK_TEST_DATABASE_URL: postgresql://helpdesk:integration-test-password@127.0.0.1:5432/helpdesk_test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 11.25.0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm build
+      - run: pnpm test
+
+  setup-app:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        working-directory: apps/setup
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/setup/go.mod
+          cache: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: go test ./...
+      - run: go vet ./...
+      - name: Parse Windows backup and restore instructions
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: .
+        run: |
+          $markdown = Get-Content docs/BACKUP_RESTORE.md -Raw
+          $blocks = [regex]::Matches($markdown, '(?s)~~~powershell\s*\r?\n(.*?)\r?\n~~~')
+          if ($blocks.Count -ne 2) { throw "Expected two Windows PowerShell command blocks; found $($blocks.Count)." }
+          foreach ($block in $blocks) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseInput($block.Groups[1].Value, [ref]$tokens, [ref]$errors) | Out-Null
+            if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_.Message }; throw "A backup or restore command has invalid PowerShell syntax." }
+          }
+      - name: Smoke-test the native setup launcher
+        if: runner.os != 'Windows'
+        shell: bash
+        working-directory: .
+        run: |
+          set -euo pipefail
+          host_os="$(go env GOOS)"
+          host_arch="$(go env GOARCH)"
+          binary="$RUNNER_TEMP/helpdesk-setup-smoke"
+          (cd apps/setup && go build -trimpath -o "$binary" .)
+          node scripts/setup-launcher-smoke.mjs "$binary" "$host_os" "$host_arch"
+      - name: Smoke-test the native Windows setup launcher
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $goos = go env GOOS
+          $goarch = go env GOARCH
+          $binary = Join-Path $env:RUNNER_TEMP 'helpdesk-setup-smoke.exe'
+          go build -trimpath -o $binary .
+          node ../../scripts/setup-launcher-smoke.mjs $binary $goos $goarch
+      - name: Cross-compile supported desktop targets
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            IFS=/ read -r target_os target_arch <<< "$target"
+            extension=""
+            if [[ "$target_os" == "windows" ]]; then extension=".exe"; fi
+            env GOOS="$target_os" GOARCH="$target_arch" go build \
+              -o "$RUNNER_TEMP/helpdesk-setup-$target_os-$target_arch$extension" .
+          done
+
+  compose-smoke:
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_PASSWORD: helpdesk-ci-database-password
+      SETUP_TOKEN: helpdesk-ci-first-admin-token
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate production Compose configuration
+        run: docker compose config --quiet
+      - name: Build and start production stack
+        run: docker compose up --build -d
+      - name: Exercise setup, ticket flow, and persistence
+        run: node scripts/compose-smoke.mjs
+      - name: Show service logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Remove test stack
+        if: always()
+        run: docker compose down --volumes --remove-orphans
+
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [verify, setup-app, compose-smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/setup/go.mod
+          cache: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Check tag matches package version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).version")"
+          expected_tag="v${version}"
+          if [[ "$GITHUB_REF_NAME" != "$expected_tag" ]]; then
+            echo "Tag $GITHUB_REF_NAME does not match package version $expected_tag" >&2
+            exit 1
+          fi
+
+      - name: Build and package supported targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).version")"
+          package_root="$RUNNER_TEMP/helpdesk-release-packages"
+          mkdir -p "$package_root" dist
+
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            IFS=/ read -r target_os target_arch <<< "$target"
+            extension=""
+            archive_extension="tar.gz"
+            if [[ "$target_os" == "windows" ]]; then
+              extension=".exe"
+              archive_extension="zip"
+            fi
+
+            binary="$RUNNER_TEMP/helpdesk-setup-${target_os}-${target_arch}${extension}"
+            (cd apps/setup && env GOOS="$target_os" GOARCH="$target_arch" go build -trimpath -ldflags="-s -w" -o "$binary" .)
+            node scripts/package-setup.mjs \
+              --os "$target_os" \
+              --arch "$target_arch" \
+              --binary "$binary" \
+              --output-dir "$package_root"
+
+            package_name="helpdesk-${version}-${target_os}-${target_arch}"
+            if [[ "$target_os" == "windows" ]]; then
+              (cd "$package_root" && zip -qr "$GITHUB_WORKSPACE/dist/${package_name}.${archive_extension}" "$package_name")
+            else
+              tar -C "$package_root" -czf "dist/${package_name}.${archive_extension}" "$package_name"
+            fi
+          done
+
+          linux_package="$package_root/helpdesk-${version}-linux-amd64"
+          package_image="helpdesk-web-package-check:${version}"
+          test -s "$linux_package/THIRD_PARTY_NOTICES.md"
+          test -s "$linux_package/INTER-LICENSE.txt"
+          docker build --tag "$package_image" --file "$linux_package/apps/web/Dockerfile" "$linux_package"
+          docker run --rm --entrypoint sh "$package_image" -c 'test -s /usr/share/nginx/html/THIRD_PARTY_NOTICES.md && test -n "$(find /usr/share/nginx/html/licenses -name "fontsource-variable-inter-*.txt" -print -quit)"'
+
+          (cd dist && sha256sum helpdesk-* > SHA256SUMS)
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --title "HelpDesk $GITHUB_REF_NAME" --generate-notes --verify-tag
+          fi
