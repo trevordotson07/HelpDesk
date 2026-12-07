@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { AlertCircle, Check, Copy, KeyRound, Mail, Plus, Search, ShieldCheck, UserPlus, Users, X } from "lucide-react";
+import { AdminCreateModal } from "./AdminCreateModal.js";
+import { AdminSummaryTiles } from "./AdminSummaryTiles.js";
 
 type RoleOption = { key: string; name: string; description: string; permissions: string[]; isSystem: boolean; assignable: boolean };
 type ManagedAccount = {
@@ -40,6 +42,7 @@ export function AdminPeoplePage() {
   const [isCreating, setIsCreating] = useState(false);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [expandedUserIds, setExpandedUserIds] = useState<string[]>([]);
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [newRoles, setNewRoles] = useState<string[]>(["requester"]);
@@ -71,6 +74,10 @@ export function AdminPeoplePage() {
 
   function toggleRole(role: string) {
     setNewRoles((current) => current.includes(role) ? current.filter((item) => item !== role) : [...current, role]);
+  }
+
+  function toggleUserAccess(userId: string) {
+    setExpandedUserIds((current) => current.includes(userId) ? current.filter((id) => id !== userId) : [...current, userId]);
   }
 
   async function createAccount(event: FormEvent<HTMLFormElement>) {
@@ -175,10 +182,10 @@ export function AdminPeoplePage() {
   return <div className="admin-people-page">
     <div className="page-heading-row settings-page-heading">
       <div><span className="settings-eyebrow">ORGANIZATION</span><h1>People &amp; roles</h1><p className="page-description">Manage who can sign in and which workspaces they can use.</p></div>
-      <button type="button" className="primary-button people-add-button" onClick={() => { setShowCreateForm((current) => !current); setError(""); setMessage(""); }}><UserPlus size={15} />{showCreateForm ? "Close form" : "Add person"}</button>
+      <button type="button" className="primary-button people-add-button" onClick={() => { setShowCreateForm(true); setError(""); setMessage(""); }}><UserPlus size={15} />Add person</button>
     </div>
 
-    {error && <div className="settings-alert settings-alert-error" role="alert"><AlertCircle size={14} />{error}</div>}
+    {error && !showCreateForm && <div className="settings-alert settings-alert-error" role="alert"><AlertCircle size={14} />{error}</div>}
     {message && !temporaryCredential && <div className="settings-alert settings-alert-success" role="status"><Check size={14} />{message}</div>}
 
     {temporaryCredential && <section className="people-credential-callout" aria-labelledby="temporary-password-title">
@@ -189,10 +196,11 @@ export function AdminPeoplePage() {
       <div className="people-credential-actions"><button type="button" className="quiet-button" onClick={() => void copyTemporaryPassword()}><Copy size={14} />{copied ? "Copied" : "Copy password"}</button><button type="button" className="people-dismiss-credential" onClick={() => setTemporaryCredential(null)} aria-label="Dismiss temporary password">×</button></div>
     </section>}
 
-    {showCreateForm && <form className="panel people-create-card" onSubmit={(event) => void createAccount(event)}>
-      <div className="panel-heading people-create-heading"><div className="people-section-icon"><UserPlus size={16} /></div><div><h2>Add a person</h2><p>Create access with a temporary password or invite them by email.</p></div></div>
+    {showCreateForm && <AdminCreateModal title="Add a person" description="Create access with a temporary password or invite them by email." onClose={() => setShowCreateForm(false)} busy={isCreating}>
+      <form className="admin-create-form people-create-card" onSubmit={(event) => void createAccount(event)}>
+      {error && <div className="settings-alert settings-alert-error" role="alert"><AlertCircle size={14} />{error}</div>}
       <div className="people-create-grid">
-        <label className="form-field"><span>Full name <b>*</b></span><input required maxLength={100} autoComplete="name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="e.g. Jordan Lee" /></label>
+        <label className="form-field"><span>Full name <b>*</b></span><input autoFocus required maxLength={100} autoComplete="name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="e.g. Jordan Lee" /></label>
         <label className="form-field"><span>Work email <b>*</b></span><input required maxLength={254} type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="jordan@organization.com" /></label>
       </div>
       <fieldset className="people-role-fieldset"><legend>Workspace roles</legend><p>People can have more than one role. Team access follows each role’s permissions.</p>
@@ -203,13 +211,14 @@ export function AdminPeoplePage() {
         <option value="email_invitation" disabled={!data?.smtpConfigured}>Email invitation{data?.smtpConfigured ? "" : " · configure SMTP first"}</option>
       </select></label>
       <div className="people-create-footer"><span><ShieldCheck size={14} />{deliveryMethod === "email_invitation" ? "The invitation link expires after seven days." : "A generated password must be changed at first sign-in."}</span><button className="primary-button" type="submit" disabled={isCreating || newRoles.length === 0}><Plus size={14} />{isCreating ? "Working…" : deliveryMethod === "email_invitation" ? "Send invitation" : "Create account"}</button></div>
-    </form>}
+      </form>
+    </AdminCreateModal>}
 
-    <div className="people-metrics" aria-label="Account summary">
-      <article className="people-metric"><span className="people-metric-icon"><Users size={15} /></span><span><small>Active people</small><strong>{activeCount}</strong></span></article>
-      <article className="people-metric"><span className="people-metric-icon people-metric-icon-blue"><ShieldCheck size={15} /></span><span><small>Agents</small><strong>{agentCount}</strong></span></article>
-      <article className="people-metric"><span className="people-metric-icon people-metric-icon-violet"><ShieldCheck size={15} /></span><span><small>Admins</small><strong>{adminCount}</strong></span></article>
-    </div>
+    <AdminSummaryTiles label="Account summary" metrics={[
+      { label: "Active people", value: activeCount, icon: <Users size={15} /> },
+      { label: "Agents", value: agentCount, icon: <ShieldCheck size={15} />, tone: "blue" },
+      { label: "Admins", value: adminCount, icon: <ShieldCheck size={15} />, tone: "violet" },
+    ]} />
 
     {(data?.invitations?.length ?? 0) > 0 && <section className="panel people-directory" aria-labelledby="people-invitations-title">
       <div className="panel-heading people-directory-heading"><div><h2 id="people-invitations-title">Pending invitations</h2><p>{data?.invitations?.length ?? 0} invitation{data?.invitations?.length === 1 ? "" : "s"} · each link expires after seven days</p></div></div>
@@ -230,11 +239,12 @@ export function AdminPeoplePage() {
           <div className="people-account-main"><span className={`user-avatar people-avatar avatar-${["lavender", "mint", "sky"][index % 3]}`}>{initials(user.displayName)}</span><div className="people-account-copy"><strong>{user.displayName}</strong><span className="people-account-email">{user.email}</span><small>{formatLastLogin(user.lastLoginAt)}</small></div></div>
           <div className="people-account-roles">{user.roles.map((role) => <span className={`people-role-pill people-role-${role}`} key={role}>{roleLabel(role)}</span>)}{user.roles.length === 0 && <span className="people-role-pill">No role</span>}</div>
           <div className="people-account-state"><span className={`settings-status ${user.isActive ? "settings-status-ready" : "settings-status-off"}`}><i />{user.isActive ? "Active" : "Paused"}</span>{user.mustChangePassword && <small>Needs password change</small>}</div>
-          <details className="people-edit-details"><summary>Edit access</summary><form onSubmit={(event) => void updateAccount(event, user)}>
+          <button type="button" className="people-edit-trigger" aria-expanded={expandedUserIds.includes(user.id)} aria-controls={`people-access-${user.id}`} onClick={() => toggleUserAccess(user.id)}>Edit access</button>
+          <div className="people-edit-panel" id={`people-access-${user.id}`} hidden={!expandedUserIds.includes(user.id)}><form onSubmit={(event) => void updateAccount(event, user)}>
             <fieldset className="people-role-fieldset"><legend>Workspace roles</legend><div className="people-edit-role-options">{(data?.roleOptions ?? []).map((role) => <label className="people-edit-role" key={role.key}><input type="checkbox" name={`role-${user.id}-${role.key}`} defaultChecked={user.roles.includes(role.key)} disabled={!role.assignable} /><span>{role.name}{!role.assignable && <small>Role manager permission required</small>}</span></label>)}</div></fieldset>
             <label className="people-active-toggle"><input type="checkbox" name={`active-${user.id}`} defaultChecked={user.isActive} /><span><strong>Account active</strong><small>Paused accounts cannot sign in.</small></span></label>
             <div className="people-edit-footer"><span>{user.lastLoginAt ? `Joined ${new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric" }).format(new Date(user.createdAt))}` : "Has not signed in yet"}</span><button className="quiet-button" type="submit" disabled={savingId === user.id}>{savingId === user.id ? "Saving…" : "Save access"}</button></div>
-          </form></details>
+          </form></div>
         </article>)}
         {filteredUsers.length === 0 && <div className="people-empty-state">{search ? "No accounts match that search." : "No accounts are available."}</div>}
       </div>

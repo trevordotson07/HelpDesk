@@ -152,6 +152,13 @@ jobs:
         run: |
           set -euo pipefail
           version="$(node -p "JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).version")"
+          for manifest in apps/api/package.json apps/web/package.json; do
+            package_version="$(node -p "JSON.parse(require('node:fs').readFileSync('$manifest', 'utf8')).version")"
+            if [[ "$package_version" != "$version" ]]; then
+              echo "$manifest version $package_version does not match root package version $version" >&2
+              exit 1
+            fi
+          done
           expected_tag="v${version}"
           if [[ "$GITHUB_REF_NAME" != "$expected_tag" ]]; then
             echo "Tag $GITHUB_REF_NAME does not match package version $expected_tag" >&2
@@ -206,8 +213,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          version="$(node -p "JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).version")"
+          prerelease_flag="--prerelease=false"
+          if [[ "$version" == *-* ]]; then prerelease_flag="--prerelease=true"; fi
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+            gh release edit "$GITHUB_REF_NAME" "$prerelease_flag" --verify-tag
           else
-            gh release create "$GITHUB_REF_NAME" dist/* --title "HelpDesk $GITHUB_REF_NAME" --generate-notes --verify-tag
+            gh release create "$GITHUB_REF_NAME" dist/* --title "HelpDesk $GITHUB_REF_NAME" --generate-notes --verify-tag "$prerelease_flag"
           fi

@@ -6,6 +6,7 @@ interface UserRow {
   id: string;
   email: string;
   display_name: string;
+  avatar_data: string | null;
   roles: string[];
   permissions: string[];
   team_ids: string[];
@@ -25,6 +26,7 @@ export class UserRepository {
         u.id,
         u.email,
         u.display_name,
+        u.avatar_data,
         u.is_active,
         u.password_hash,
         u.theme_preference,
@@ -55,6 +57,7 @@ export class UserRepository {
         u.id,
         u.email,
         u.display_name,
+        u.avatar_data,
         u.is_active,
         NULL::text AS password_hash,
         u.theme_preference,
@@ -85,6 +88,15 @@ export class UserRepository {
     await this.database.query("UPDATE users SET theme_preference = $2, updated_at = now() WHERE id = $1", [id, preference]);
   }
 
+  async updateProfile(id: string, displayName: string, avatarDataUrl: string | null): Promise<AuthUser | null> {
+    const result = await this.database.query(`
+      UPDATE users SET display_name = $2, avatar_data = $3, updated_at = now()
+      WHERE id = $1 AND is_active = true
+    `, [id, displayName, avatarDataUrl]);
+    if (result.rowCount !== 1) return null;
+    return this.findActiveById(id);
+  }
+
   async findPasswordHashById(id: string): Promise<string | null> {
     const result = await this.database.query<{ password_hash: string | null }>(
       "SELECT password_hash FROM users WHERE id = $1 AND is_active = true",
@@ -109,6 +121,7 @@ export class UserRepository {
       id: row.id,
       email: row.email,
       displayName: row.display_name,
+      avatarDataUrl: row.avatar_data,
       roles: row.roles,
       permissions: row.permissions,
       teamIds: row.team_ids,

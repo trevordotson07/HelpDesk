@@ -166,6 +166,7 @@ export class TicketsController {
     @Param("ticketId") ticketId: string,
     @Param("attachmentId") attachmentId: string,
     @Query("workspace") workspace: string | undefined,
+    @Query("preview") preview: string | undefined,
     @Res({ passthrough: true }) response: DownloadResponse,
   ): Promise<StreamableFile> {
     const selectedWorkspace = parseWorkspace(workspace ?? "requester");
@@ -176,12 +177,16 @@ export class TicketsController {
       parseTicketId(attachmentId),
     );
     const contentType = safeContentType(attachment.attachment.contentType);
+    const canPreview = ["application/pdf", "image/gif", "image/jpeg", "image/png", "image/webp", "text/plain"].includes(contentType);
+    const disposition = preview === "true" && canPreview ? "inline" : "attachment";
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Cache-Control", "private, no-store");
+    response.setHeader("Referrer-Policy", "no-referrer");
+    if (disposition === "inline") response.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
     return new StreamableFile(createReadStream(attachment.path), {
       type: contentType,
       length: attachment.attachment.sizeBytes,
-      disposition: `attachment; filename="attachment"; filename*=UTF-8''${encodeURIComponent(attachment.attachment.originalName)}`,
+      disposition: `${disposition}; filename="attachment"; filename*=UTF-8''${encodeURIComponent(attachment.attachment.originalName)}`,
     });
   }
 }

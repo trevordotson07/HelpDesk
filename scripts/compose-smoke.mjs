@@ -97,8 +97,8 @@ function verifyMigrations() {
     "SELECT migration_id FROM helpdesk_schema_migrations ORDER BY migration_id",
   );
   const migrations = output.trim().split(/\r?\n/);
-  assert.equal(migrations.length, 17, `Expected 17 applied migrations; found ${migrations.length}.`);
-  assert.equal(migrations.at(-1), "016_saved_reply_scopes.sql");
+  assert.equal(migrations.length, 20, `Expected 20 applied migrations; found ${migrations.length}.`);
+  assert.equal(migrations.at(-1), "019_user_profile_image.sql");
 }
 
 await waitForHttpReady(180_000);

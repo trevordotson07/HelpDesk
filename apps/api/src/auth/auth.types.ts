@@ -1,4 +1,4 @@
-export type ThemePreference = "organization" | "light" | "dark";
+export type ThemePreference = "organization" | "device" | "light" | "dark";
 
 export interface AuthUser {
   id: string;
@@ -8,6 +8,7 @@ export interface AuthUser {
   permissions?: string[];
   teamIds: string[];
   themePreference?: ThemePreference;
+  avatarDataUrl?: string | null;
   mustChangePassword?: boolean;
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { AlertCircle, Check, FileText, Plus, Save, ShieldCheck, Trash2 } from "lucide-react";
 import type { TicketFormCategory, TicketFormField, TicketFormFieldType, TicketFormTeam } from "./ticket-forms.js";
+import { createRandomId } from "./random-id.js";
 
 type AdminFormsData = { categories: TicketFormCategory[]; teams: TicketFormTeam[] };
 
@@ -122,7 +123,7 @@ export function AdminFormsPage() {
 
   function addField() {
     if (!draft || draft.fields.length >= 20) return;
-    const key = `custom_field_${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}`;
+    const key = `custom_field_${createRandomId().replaceAll("-", "").slice(0, 8)}`;
     updateDraft({ fields: [...draft.fields, { key, label: "New request field", type: "text", required: false }] });
   }
 

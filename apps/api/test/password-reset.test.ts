@@ -11,12 +11,12 @@ const genericMessage = "If an active account with that email exists and email de
 
 test("password reset inputs normalize email and bound the token and new password", () => {
   assert.deepEqual(parseRequestPasswordReset({ email: "  JANE@Example.test  " }), { email: "jane@example.test" });
-  assert.deepEqual(parseCompletePasswordReset({ token: resetToken, password: "a-long-password-phrase" }), {
+  assert.deepEqual(parseCompletePasswordReset({ token: resetToken, password: "A-long-password-phrase1!" }), {
     token: resetToken,
-    password: "a-long-password-phrase",
+    password: "A-long-password-phrase1!",
   });
   assert.throws(() => parseRequestPasswordReset({ email: "bad" }), BadRequestException);
-  assert.throws(() => parseCompletePasswordReset({ token: "short", password: "a-long-password-phrase" }), UnauthorizedException);
+  assert.throws(() => parseCompletePasswordReset({ token: "short", password: "A-long-password-phrase1!" }), UnauthorizedException);
   assert.throws(() => parseCompletePasswordReset({ token: resetToken, password: "short" }), /at least 12 characters/i);
 });
 
@@ -123,10 +123,10 @@ test("password reset updates the credential, verifies email, and revokes existin
     {} as never,
   );
 
-  await service.complete({ token: resetToken, password: "another-long-password" });
-  assert.equal(hashedPassword, "another-long-password");
+  await service.complete({ token: resetToken, password: "Another-long-password1!" });
+  assert.equal(hashedPassword, "Another-long-password1!");
   const passwordUpdate = statements.find((statement) => statement.sql.includes("UPDATE users"));
-  assert.deepEqual(passwordUpdate?.values, [userId, "hash:another-long-password"]);
+  assert.deepEqual(passwordUpdate?.values, [userId, "hash:Another-long-password1!"]);
   assert.match(passwordUpdate?.sql ?? "", /must_change_password = false, email_verified = true/);
   assert.ok(statements.some((statement) => statement.sql.includes("DELETE FROM user_sessions") && statement.values[0] === userId));
   assert.ok(statements.some((statement) => statement.sql.includes("UPDATE password_reset_tokens SET used_at")));
@@ -141,6 +141,6 @@ test("invalid reset tokens are rejected before hashing", async () => {
     {} as never,
   );
 
-  await assert.rejects(service.complete({ token: resetToken, password: "another-long-password" }), UnauthorizedException);
+  await assert.rejects(service.complete({ token: resetToken, password: "Another-long-password1!" }), UnauthorizedException);
   assert.equal(hashed, false);
 });

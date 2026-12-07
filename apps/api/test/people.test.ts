@@ -177,10 +177,10 @@ test("changing the temporary password verifies the old password and invalidates 
     hash: async (password: string) => `hashed:${password}`,
   };
   const service = new AuthService({} as never, users as never, hasher as never);
-  const updated = await service.changePassword(admin.email, "temporary-secret", "new-password-phrase");
+  const updated = await service.changePassword(admin.email, "temporary-secret", "New-password-phrase1!");
   assert.equal(updated.mustChangePassword, false);
-  assert.deepEqual(calls, [[admin.id, "hashed:new-password-phrase"]]);
+  assert.deepEqual(calls, [[admin.id, "hashed:New-password-phrase1!"]]);
   users.findCredentials = async () => ({ user: admin, passwordHash: "old-hash" });
-  await assert.rejects(service.changePassword(admin.email, "wrong-password", "another-password-phrase"), UnauthorizedException);
+  await assert.rejects(service.changePassword(admin.email, "wrong-password", "Another-password-phrase2!"), UnauthorizedException);
   assert.equal(calls.length, 1);
 });

@@ -1,5 +1,6 @@
-import { useEffect, useState, type CSSProperties, type FormEvent } from "react";
-import { Check, Palette, Save } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { Check, Palette, Save, Upload, X } from "lucide-react";
+import { brandAccentStyles } from "./brand-accent.js";
 
 export type OrganizationBranding = {
   name: string;
@@ -16,6 +17,8 @@ export function AdminBrandingCard({ onBrandingUpdated }: Props) {
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState("");
   const [saveMessage, setSaveMessage] = useState("");
+  const [logoError, setLogoError] = useState("");
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -62,15 +65,54 @@ export function AdminBrandingCard({ onBrandingUpdated }: Props) {
     }
   }
 
+  async function uploadLogo(file: File | undefined) {
+    if (!file || !branding) return;
+    setLogoError("");
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setLogoError("Choose a PNG, JPEG, or WebP image.");
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      setLogoError("Choose an image smaller than 8 MB.");
+      return;
+    }
+    setIsUploadingLogo(true);
+    try {
+      const bitmap = await createImageBitmap(file);
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("This browser could not prepare the image.");
+      let encoded = "";
+      for (const size of [512, 384, 256, 192, 128]) {
+        const scale = Math.min(1, size / Math.max(bitmap.width, bitmap.height));
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        context.clearRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        encoded = canvas.toDataURL("image/webp", 0.78);
+        if (!encoded.startsWith("data:image/webp;")) encoded = canvas.toDataURL("image/png");
+        if (encoded.length <= 87_000) break;
+      }
+      bitmap.close();
+      if (encoded.length > 87_000) throw new Error("That logo could not be compressed below 65 KiB. Try a simpler or smaller image.");
+      setBranding((current) => current ? { ...current, logoUrl: encoded } : current);
+    } catch (reason) {
+      setLogoError(reason instanceof Error ? reason.message : "The image could not be prepared.");
+    } finally {
+      setIsUploadingLogo(false);
+    }
+  }
+
   return (
-    <section className="panel settings-card branding-card" aria-labelledby="branding-settings-title">
-      <div className="panel-heading settings-card-heading">
+    <details id="settings-branding" className="panel settings-card branding-card settings-collapsible-card" aria-labelledby="branding-settings-title">
+      <summary className="panel-heading settings-card-heading settings-collapsible-heading">
         <div className="settings-heading-icon settings-heading-icon-blue"><Palette size={16} strokeWidth={1.7} /></div>
         <div className="settings-card-title">
           <h2 id="branding-settings-title">Branding & appearance</h2>
           <p>Choose how your organization appears and set the default theme.</p>
         </div>
-      </div>
+      </summary>
+      <div className="settings-collapsible-content">
 
       {isLoading && <div className="settings-loading" role="status">Loading branding settings…</div>}
       {!isLoading && error && !branding && <div className="settings-alert settings-alert-error" role="alert">{error}</div>}
@@ -79,19 +121,24 @@ export function AdminBrandingCard({ onBrandingUpdated }: Props) {
           <span>Organization name</span>
           <input required maxLength={120} value={branding.name} onChange={(event) => setBranding((current) => current ? { ...current, name: event.target.value } : current)} />
         </label>
-        <label className="form-field">
-          <span>Logo URL or path</span>
-          <input maxLength={500} value={branding.logoUrl ?? ""} onChange={(event) => setBranding((current) => current ? { ...current, logoUrl: event.target.value || null } : current)} placeholder="/assets/organization-logo.svg or https://…" />
-          <small>Use a server path such as <code>/assets/logo.svg</code> or an http(s) image URL.</small>
-        </label>
-        <label className="form-field">
-          <span>Brand accent color</span>
-          <div className="branding-color-control">
-            <input type="color" value={branding.brandColor ?? "#6941c6"} onChange={(event) => setBranding((current) => current ? { ...current, brandColor: event.target.value } : current)} aria-label="Choose brand accent color" />
-            <input type="text" pattern="#[0-9a-fA-F]{6}" maxLength={7} value={branding.brandColor ?? "#6941c6"} onChange={(event) => setBranding((current) => current ? { ...current, brandColor: event.target.value } : current)} aria-label="Brand accent hex color" />
+        <div className="form-field">
+          <label htmlFor="branding-logo-url">Logo URL or path</label>
+          <div className="branding-logo-control">
+            <input id="branding-logo-url" maxLength={2000} value={branding.logoUrl?.startsWith("data:image/") ? "" : branding.logoUrl ?? ""} disabled={branding.logoUrl?.startsWith("data:image/")} onChange={(event) => setBranding((current) => current ? { ...current, logoUrl: event.target.value || null } : current)} placeholder={branding.logoUrl?.startsWith("data:image/") ? "Uploaded image" : "/assets/logo.svg or https://…"} />
+            <label className="branding-logo-upload"><Upload size={14} />{isUploadingLogo ? "Preparing…" : "Upload image"}<input type="file" accept="image/png,image/jpeg,image/webp" disabled={isUploadingLogo} onChange={(event) => { void uploadLogo(event.target.files?.[0]); event.currentTarget.value = ""; }} /></label>
+            {branding.logoUrl && <button type="button" className="icon-button branding-logo-clear" aria-label="Remove organization logo" onClick={() => setBranding((current) => current ? { ...current, logoUrl: null } : current)}><X size={15} /></button>}
           </div>
-          <small>Used as an accent around the HelpDesk mark while the interface keeps its Untitled UI base palette.</small>
-        </label>
+          <small>Upload a PNG, JPEG, or WebP image, or use a server path or http(s) image URL.</small>
+          {logoError && <span className="branding-logo-error" role="alert">{logoError}</span>}
+        </div>
+        <div className="form-field">
+          <label htmlFor="branding-color-picker">Brand accent color</label>
+          <div className="branding-color-control">
+            <input id="branding-color-picker" type="color" value={branding.brandColor ?? "#6941c6"} onChange={(event) => setBranding((current) => current ? { ...current, brandColor: event.target.value } : current)} aria-label="Choose brand accent color" />
+            <input id="branding-color-hex" type="text" pattern="#[0-9a-fA-F]{6}" maxLength={7} value={branding.brandColor ?? "#6941c6"} onChange={(event) => setBranding((current) => current ? { ...current, brandColor: event.target.value } : current)} aria-label="Brand accent hex color" />
+          </div>
+          <small>Applied to primary actions, selected navigation, focus indicators, and the organization mark.</small>
+        </div>
         <label className="form-field">
           <span>Organization default theme</span>
           <select value={branding.defaultTheme} onChange={(event) => setBranding((current) => current ? { ...current, defaultTheme: event.target.value as "light" | "dark" } : current)}>
@@ -101,7 +148,7 @@ export function AdminBrandingCard({ onBrandingUpdated }: Props) {
           <small>Users can follow this default or choose their own theme.</small>
         </label>
 
-        <div className="branding-preview" style={{ "--brand-accent": branding.brandColor ?? "#6941c6" } as CSSProperties}>
+        <div className="branding-preview" style={brandAccentStyles(branding.brandColor ?? "#6941c6")}>
           {branding.logoUrl ? <img className="organization-logo" src={branding.logoUrl} alt="" referrerPolicy="no-referrer" /> : <span className="brand-mark" aria-hidden="true"><span /></span>}
           <strong>{branding.name || "Organization name"}</strong>
           <small>{branding.defaultTheme === "dark" ? "Dark" : "Light"} default</small>
@@ -114,7 +161,9 @@ export function AdminBrandingCard({ onBrandingUpdated }: Props) {
           <button type="submit" className="primary-button" disabled={isSaving}><Save size={14} />{isSaving ? "Saving…" : "Save branding"}</button>
         </div>
       </form>}
-    </section>
+
+      </div>
+    </details>
   );
 }
 

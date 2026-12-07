@@ -20,11 +20,11 @@ const userId = "662b57a1-6f21-48aa-8db5-d56192c3f307";
 const inviteToken = "A".repeat(43);
 
 test("accept-invitation input validates a single-use token and strong password", () => {
-  assert.deepEqual(parseAcceptInvitation({ token: inviteToken, password: "long-password-phrase" }), {
+  assert.deepEqual(parseAcceptInvitation({ token: inviteToken, password: "Long-password-phrase1!" }), {
     token: inviteToken,
-    password: "long-password-phrase",
+    password: "Long-password-phrase1!",
   });
-  assert.throws(() => parseAcceptInvitation({ token: "short", password: "long-password-phrase" }), UnauthorizedException);
+  assert.throws(() => parseAcceptInvitation({ token: "short", password: "Long-password-phrase1!" }), UnauthorizedException);
   assert.throws(() => parseAcceptInvitation({ token: inviteToken, password: "short" }), /at least 12 characters/i);
   assert.throws(() => parseAcceptInvitation([]), /invitation link/i);
 });
@@ -149,11 +149,11 @@ test("a valid invitation creates a verified account with only the invited roles 
     {} as never,
   );
 
-  const result = await service.accept({ token: inviteToken, password: "long-password-phrase" });
+  const result = await service.accept({ token: inviteToken, password: "Long-password-phrase1!" });
 
   assert.equal(result.id, userId);
   const insert = queries.find((query) => query.sql.includes("INSERT INTO users"));
-  assert.deepEqual(insert?.values, ["jordan@example.test", "Jordan Lee", "hashed:long-password-phrase"]);
+  assert.deepEqual(insert?.values, ["jordan@example.test", "Jordan Lee", "hashed:Long-password-phrase1!"]);
   assert.match(insert?.sql ?? "", /must_change_password, email_verified/);
   assert.match(insert?.sql ?? "", /VALUES \(\$1, \$2, \$3, true, false, true\)/);
   assert.ok(queries.some((query) => query.sql.includes("UPDATE account_invitations") && query.values[0] === inviteId));
@@ -174,7 +174,7 @@ test("invalid, expired, or revoked invitation links are rejected before password
     {} as never,
   );
 
-  await assert.rejects(service.accept({ token: inviteToken, password: "long-password-phrase" }), UnauthorizedException);
+  await assert.rejects(service.accept({ token: inviteToken, password: "Long-password-phrase1!" }), UnauthorizedException);
   assert.equal(passwordHashed, false);
 });
 

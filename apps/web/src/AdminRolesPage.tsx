@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { AlertCircle, Check, Plus, ShieldCheck } from "lucide-react";
+import { AlertCircle, Check, KeyRound, Plus, ShieldCheck, Users } from "lucide-react";
+import { AdminCreateModal } from "./AdminCreateModal.js";
+import { AdminSummaryTiles } from "./AdminSummaryTiles.js";
 
 type PermissionOption = { key: string; group: string; label: string };
 type ManagedRole = { key: string; name: string; description: string; permissions: string[]; isSystem: boolean; accountCount: number };
@@ -20,6 +22,7 @@ export function AdminRolesPage() {
   const [isCreating, setIsCreating] = useState(false);
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [expandedRoleKeys, setExpandedRoleKeys] = useState<string[]>([]);
   const [reloadCount, setReloadCount] = useState(0);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -47,6 +50,10 @@ export function AdminRolesPage() {
     setNewPermissions((current) => current.includes(permission)
       ? current.filter((item) => item !== permission)
       : [...current, permission]);
+  }
+
+  function toggleRoleDetails(roleKey: string) {
+    setExpandedRoleKeys((current) => current.includes(roleKey) ? current.filter((key) => key !== roleKey) : [...current, roleKey]);
   }
 
   async function createRole(event: FormEvent<HTMLFormElement>) {
@@ -106,21 +113,29 @@ export function AdminRolesPage() {
   return <div className="admin-people-page admin-roles-page">
     <div className="page-heading-row settings-page-heading">
       <div><span className="settings-eyebrow">ORGANIZATION</span><h1>Roles &amp; permissions</h1><p className="page-description">Choose what people can view and do. Permissions are enforced by the API.</p></div>
-      <button type="button" className="primary-button people-add-button" disabled={!data} onClick={() => { setShowCreateForm((current) => !current); setError(""); setMessage(""); }}><Plus size={15} />{showCreateForm ? "Close form" : "New custom role"}</button>
+      <button type="button" className="primary-button people-add-button" disabled={!data} onClick={() => { setShowCreateForm(true); setError(""); setMessage(""); }}><Plus size={15} />New custom role</button>
     </div>
 
-    {error && <div className="settings-alert settings-alert-error" role="alert"><AlertCircle size={14} />{error}{!data && <button type="button" className="quiet-button role-retry-button" onClick={() => { setIsLoading(true); setReloadCount((count) => count + 1); }}>Try again</button>}</div>}
+    {error && !showCreateForm && <div className="settings-alert settings-alert-error" role="alert"><AlertCircle size={14} />{error}{!data && <button type="button" className="quiet-button role-retry-button" onClick={() => { setIsLoading(true); setReloadCount((count) => count + 1); }}>Try again</button>}</div>}
     {message && <div className="settings-alert settings-alert-success" role="status"><Check size={14} />{message}</div>}
 
-    {showCreateForm && <form className="panel people-create-card" onSubmit={(event) => void createRole(event)}>
-      <div className="panel-heading people-create-heading"><div className="people-section-icon"><ShieldCheck size={16} /></div><div><h2>Create a custom role</h2><p>Give it at least one ticket visibility scope. Assign it with People &amp; roles.</p></div></div>
+    {showCreateForm && <AdminCreateModal title="Create a custom role" description="Give it at least one ticket visibility scope. Assign it with People & roles." onClose={() => setShowCreateForm(false)} size="wide" busy={isCreating}>
+      <form className="admin-create-form people-create-card" onSubmit={(event) => void createRole(event)}>
+      {error && <div className="settings-alert settings-alert-error" role="alert"><AlertCircle size={14} />{error}</div>}
       <div className="people-create-grid">
-        <label className="form-field"><span>Role name <b>*</b></span><input required maxLength={80} value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Equipment coordinator" /></label>
+        <label className="form-field"><span>Role name <b>*</b></span><input autoFocus required maxLength={80} value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Equipment coordinator" /></label>
         <label className="form-field"><span>Description</span><input maxLength={240} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Briefly describe this role" /></label>
       </div>
       <PermissionSelector groups={permissionGroups} selected={newPermissions} onToggle={toggleNewPermission} />
       <div className="people-create-footer"><span><ShieldCheck size={14} /> Built-in roles stay read-only.</span><button className="primary-button" type="submit" disabled={!data || isCreating || newPermissions.length === 0}><Plus size={14} />{isCreating ? "Creating…" : "Create role"}</button></div>
-    </form>}
+      </form>
+    </AdminCreateModal>}
+
+    <AdminSummaryTiles label="Role summary" metrics={[
+      { label: "Total roles", value: data?.roles.length ?? 0, icon: <Users size={15} /> },
+      { label: "Standard roles", value: data?.roles.filter((role) => role.isSystem).length ?? 0, icon: <ShieldCheck size={15} />, tone: "blue" },
+      { label: "Custom roles", value: data?.roles.filter((role) => !role.isSystem).length ?? 0, icon: <KeyRound size={15} />, tone: "violet" },
+    ]} />
 
     <section className="panel people-directory" aria-labelledby="role-directory-title">
       <div className="panel-heading people-directory-heading"><div><h2 id="role-directory-title">Available roles</h2><p>{data?.roles.length ?? 0} role{data?.roles.length === 1 ? "" : "s"} · standard roles are protected</p></div></div>
@@ -129,7 +144,8 @@ export function AdminRolesPage() {
           <div className="people-account-main"><span className="people-section-icon"><ShieldCheck size={15} /></span><div className="people-account-copy"><strong>{role.name}</strong><span>{role.description || (role.isSystem ? "Built-in workspace role" : "Custom role")}</span><small>{role.accountCount} assigned account{role.accountCount === 1 ? "" : "s"}</small></div></div>
           <div className="people-account-roles"><span className={`people-role-pill ${role.isSystem ? "people-role-admin" : ""}`}>{role.isSystem ? "Standard" : "Custom"}</span></div>
           <div className="people-account-state">{role.isSystem ? <span className="settings-status settings-status-ready"><i />Protected</span> : <span className="settings-status"><i />Editable</span>}</div>
-          <details className="people-edit-details"><summary>{role.isSystem ? "View permissions" : "Edit role"}</summary>
+          <button type="button" className="people-edit-trigger" aria-expanded={expandedRoleKeys.includes(role.key)} aria-controls={`role-permissions-${role.key}`} onClick={() => toggleRoleDetails(role.key)}>{role.isSystem ? "View permissions" : "Edit role"}</button>
+          <div className="people-edit-panel" id={`role-permissions-${role.key}`} hidden={!expandedRoleKeys.includes(role.key)}>
             <form onSubmit={(event) => void updateRole(event, role)}>
               {!role.isSystem && <div className="people-create-grid role-edit-fields">
                 <label className="form-field"><span>Role name <b>*</b></span><input required maxLength={80} name={`name-${role.key}`} defaultValue={role.name} /></label>
@@ -138,7 +154,7 @@ export function AdminRolesPage() {
               <PermissionSelector groups={permissionGroups} selected={role.permissions} disabled={role.isSystem} inputNamePrefix={`permission-${role.key}-`} />
               {!role.isSystem && <div className="people-edit-footer"><span>Changes apply on the user’s next request.</span><button className="quiet-button" type="submit" disabled={savingKey === role.key}>{savingKey === role.key ? "Saving…" : "Save role"}</button></div>}
             </form>
-          </details>
+          </div>
         </article>)}
         {!data?.roles.length && <div className="people-empty-state">No roles are available.</div>}
       </div>

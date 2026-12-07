@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { AlertCircle, Check, CheckCircle2, ClipboardCopy, LoaderCircle, Moon, ShieldCheck, Sun } from "lucide-react";
+import { brandAccentStyles } from "./brand-accent.js";
 
 export type AuthView = "loading" | "setup" | "setup-disabled" | "sign-in" | "change-password" | "accept-invitation" | "request-password-reset" | "reset-password" | "offline" | "workspace";
 
@@ -10,7 +11,8 @@ export type SignedInUser = {
   roles: string[];
   permissions?: string[];
   teamIds: string[];
-  themePreference?: "organization" | "light" | "dark";
+  themePreference?: "organization" | "device" | "light" | "dark";
+  avatarDataUrl?: string | null;
   mustChangePassword?: boolean;
 };
 
@@ -28,6 +30,7 @@ type AuthScreenProps = {
   passwordResetToken: string | null;
   onRequestPasswordReset: () => void;
   onGoToSignIn: () => void;
+  notice?: string;
 };
 
 type PublicSignupPolicy = { enabled: boolean; allowedEmailDomains: string[] };
@@ -42,7 +45,7 @@ function responseMessage(payload: unknown): string | null {
   return null;
 }
 
-export function AuthScreen({ view, invitationToken, passwordResetToken, darkMode, organizationName: brandName, logoUrl, brandColor, onToggleTheme, onAuthenticated, onRetry, onRequestPasswordReset, onGoToSignIn, setupAvailable }: AuthScreenProps) {
+export function AuthScreen({ view, invitationToken, passwordResetToken, darkMode, organizationName: brandName, logoUrl, brandColor, onToggleTheme, onAuthenticated, onRetry, onRequestPasswordReset, onGoToSignIn, setupAvailable, notice }: AuthScreenProps) {
   const [organizationName, setOrganizationName] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
@@ -278,7 +281,7 @@ export function AuthScreen({ view, invitationToken, passwordResetToken, darkMode
         return;
       }
 
-      if ((isSignup || isInvitationAcceptance) && password !== confirmPassword) {
+      if ((isSetup || isSignup || isInvitationAcceptance) && password !== confirmPassword) {
         setError("The passwords do not match.");
         return;
       }
@@ -314,7 +317,7 @@ export function AuthScreen({ view, invitationToken, passwordResetToken, darkMode
   }
 
   return (
-    <div className={"auth-page " + (darkMode ? "theme-dark" : "theme-light")}>
+    <div className={"auth-page " + (darkMode ? "theme-dark" : "theme-light")} style={brandAccentStyles(brandColor)}>
       <header className="auth-topbar">
         <a className="auth-brand" href="/" aria-label={`${brandName} home`}>
           {logoUrl ? <img className="organization-logo" src={logoUrl} alt="" referrerPolicy="no-referrer" /> : <span className="brand-mark" aria-hidden="true" style={brandColor ? { outlineColor: brandColor } : undefined}><span /></span>}
@@ -418,18 +421,21 @@ export function AuthScreen({ view, invitationToken, passwordResetToken, darkMode
                     {!isPasswordResetRequest && <div className={isSetup || isSignup ? "auth-separator" : "auth-separator auth-separator-signin"}><span>{isSetup ? "Administrator account" : isSignup ? "Sign-in details" : "Sign in with email"}</span></div>}
                     <label className="auth-field"><span>Work email</span><input autoComplete="email" type="email" maxLength={254} required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@organization.com" /></label>
                   </>}
-                  {!isPasswordResetRequest && <label className="auth-field"><span>{isPasswordChange ? "Current or temporary password" : isSignup || isInvitationAcceptance || isPasswordReset ? "Choose a password" : "Password"}</span><input autoComplete={isSetup || isSignup || isInvitationAcceptance || isPasswordReset ? "new-password" : "current-password"} type="password" minLength={isSetup || isSignup || isInvitationAcceptance || isPasswordReset ? 12 : undefined} required value={password} onChange={(event) => setPassword(event.target.value)} placeholder={isSetup || isSignup || isInvitationAcceptance || isPasswordReset ? "At least 12 characters" : "Enter your password"} /></label>}
+                  {!isPasswordResetRequest && <label className="auth-field"><span>{isPasswordChange ? "Current or temporary password" : isSetup || isSignup || isInvitationAcceptance || isPasswordReset ? "Choose a password" : "Password"}</span><input autoComplete={isSetup || isSignup || isInvitationAcceptance || isPasswordReset ? "new-password" : "current-password"} type="password" minLength={isSetup || isSignup || isInvitationAcceptance || isPasswordReset ? 12 : undefined} required value={password} onChange={(event) => setPassword(event.target.value)} placeholder={isSetup || isSignup || isInvitationAcceptance || isPasswordReset ? "12+ characters" : "Enter your password"} /></label>}
+                  {(isSetup || isSignup || isInvitationAcceptance || isPasswordReset) && <p className="auth-helper auth-password-guidance">Use at least 12 characters and 3 of these: uppercase, lowercase, number, symbol.</p>}
                   {isPasswordChange && <>
                     <label className="auth-field"><span>New password</span><input autoComplete="new-password" type="password" minLength={12} required value={newPassword} onChange={(event) => setNewPassword(event.target.value)} placeholder="At least 12 characters" /></label>
                     <label className="auth-field"><span>Confirm new password</span><input autoComplete="new-password" type="password" minLength={12} required value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Enter it again" /></label>
+                    <p className="auth-helper auth-password-guidance">Use at least 12 characters and 3 of these: uppercase, lowercase, number, symbol.</p>
                   </>}
-                  {(isSignup || isInvitationAcceptance || isPasswordReset) && <label className="auth-field"><span>Confirm password</span><input autoComplete="new-password" type="password" minLength={12} required value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Enter it again" /></label>}
+                  {(isSetup || isSignup || isInvitationAcceptance || isPasswordReset) && <label className="auth-field"><span>Confirm password</span><input autoComplete="new-password" type="password" minLength={12} required value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Enter it again" /></label>}
                   {isSetup && <label className="auth-field"><span>Setup token</span><input autoComplete="off" required value={setupToken} onChange={(event) => setSetupToken(event.target.value)} placeholder="Provided by the setup app or administrator" /></label>}
                   {isSignup && <p className="auth-helper">Sign-up is available for {signupPolicy?.allowedEmailDomains.map((domain) => `@${domain}`).join(", ")}.</p>}
                   {isInvitationAcceptance && <p className="auth-helper">The invitation link is single-use and expires after seven days.</p>}
                   {isPasswordReset && <p className="auth-helper">This single-use link expires after one hour.</p>}
                   {view === "sign-in" && !isSignup && <button className="auth-inline-link" type="button" onClick={onRequestPasswordReset}>Forgot your password?</button>}
                   {view === "setup-disabled" && <div className="auth-alert" role="status">Initial setup is waiting for a random <code>SETUP_TOKEN</code> in the server environment.</div>}
+                  {view === "sign-in" && notice && <div className="auth-alert" role="status">{notice}</div>}
                   {error && <div className="auth-alert" role="alert">{error}</div>}
                   <button className="auth-primary-button" type="submit" disabled={busy || (isSetup && !setupAvailable)}>
                     {busy ? <><LoaderCircle size={15} className="auth-spinner" />Working…</> : isSetup ? "Create organization" : isPasswordChange ? "Save new password" : isInvitationAcceptance ? "Accept invitation" : isPasswordResetRequest ? "Send reset link" : isPasswordReset ? "Update password" : isSignup ? "Create requester account" : "Sign in"}
@@ -447,7 +453,6 @@ export function AuthScreen({ view, invitationToken, passwordResetToken, darkMode
         </section>
       </main>
 
-      <footer className="auth-footer"><span>© HelpDesk</span><span>Self-hosted IT support</span></footer>
     </div>
   );
 }

@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   Bell, CheckCircle2, ChevronDown, ChevronRight,
-  Command, HelpCircle,
-  LogOut, Menu, Moon, MoreHorizontal, PanelLeft, Paperclip, Plus, Search, Send,
+  Command,
+  LogOut, Menu, Moon, PanelLeft, PanelLeftOpen, Paperclip, Plus, Search, Send,
   Sun, X,
 } from "lucide-react";
 import { AuthScreen, type AuthView, type SignedInUser } from "./AuthScreen.js";
@@ -13,17 +13,74 @@ import { AdminPeoplePage } from "./AdminPeoplePage.js";
 import { AdminRolesPage } from "./AdminRolesPage.js";
 import { AdminTeamsPage } from "./AdminTeamsPage.js";
 import { AdminSavedRepliesPage } from "./AdminSavedRepliesPage.js";
+import { AdminSavedViewsPage } from "./AdminSavedViewsPage.js";
+import { UserProfilePage } from "./UserProfilePage.js";
 import { FormFieldInputs } from "./FormFieldInputs.js";
 import { UuiIcon, type UuiIconName } from "./UuiIcon.js";
 import { defaultTicketFormCategories, ticketFieldValuesToPayload, type TicketFormCategory } from "./ticket-forms.js";
+import { defaultSavedViews, priorityKeyForTicket, type SavedView, type SavedViewsResponse } from "./saved-views.js";
+import { brandAccentStyles } from "./brand-accent.js";
 
 type Workspace = "Requester" | "Agent" | "Admin";
+type SavedBrowserAccount = Pick<SignedInUser, "id" | "email" | "displayName">;
+type AppSearchResult = { id: string; kind: "Ticket" | "Page" | "Action"; label: string; detail: string; workspace?: Workspace; ticket?: Ticket; action?: string; savedViewId?: string };
 type Priority = "Urgent" | "High" | "Normal" | "Low";
 type TicketStatus = "New" | "In progress" | "Waiting on requester" | "Resolved" | "Closed" | "Cancelled";
-type ThemePreference = "organization" | "light" | "dark";
+type ThemePreference = "organization" | "device" | "light" | "dark";
 type OrganizationBranding = { name: string; logoUrl: string | null; brandColor: string | null; defaultTheme: "light" | "dark" };
 
 const defaultBranding: OrganizationBranding = { name: "HelpDesk", logoUrl: null, brandColor: null, defaultTheme: "light" };
+const savedAccountStorageKey = "helpdesk.saved-accounts";
+const suppressedSavedAccountStorageKey = "helpdesk.suppressed-saved-accounts";
+
+function resolveTheme(preference: ThemePreference, organizationTheme: "light" | "dark", deviceDarkMode: boolean): "light" | "dark" {
+  if (preference === "organization") return organizationTheme;
+  if (preference === "device") return deviceDarkMode ? "dark" : "light";
+  return preference;
+}
+
+function readSavedAccounts(): SavedBrowserAccount[] {
+  try {
+    const value: unknown = JSON.parse(window.localStorage.getItem(savedAccountStorageKey) ?? "[]");
+    if (!Array.isArray(value)) return [];
+    const suppressedAccountIds = readSuppressedSavedAccountIds();
+    return value.filter((account): account is SavedBrowserAccount => Boolean(account) && typeof account === "object" &&
+      typeof account.id === "string" && !suppressedAccountIds.has(account.id) && typeof account.email === "string" && typeof account.displayName === "string");
+  } catch {
+    return [];
+  }
+}
+
+function readSuppressedSavedAccountIds(): Set<string> {
+  try {
+    const value: unknown = JSON.parse(window.localStorage.getItem(suppressedSavedAccountStorageKey) ?? "[]");
+    return Array.isArray(value) ? new Set(value.filter((id): id is string => typeof id === "string")) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function isSavedAccountSuppressed(userId: string): boolean {
+  return readSuppressedSavedAccountIds().has(userId);
+}
+
+function setSavedAccountSuppressed(userId: string, suppressed: boolean): void {
+  const ids = readSuppressedSavedAccountIds();
+  if (suppressed) ids.add(userId);
+  else ids.delete(userId);
+  try { window.localStorage.setItem(suppressedSavedAccountStorageKey, JSON.stringify([...ids].slice(-100))); } catch { /* Storage can be disabled by the browser. */ }
+}
+
+function rememberAccountLocally(user: SavedBrowserAccount): SavedBrowserAccount[] {
+  if (isSavedAccountSuppressed(user.id)) return readSavedAccounts();
+  const next = [user, ...readSavedAccounts().filter((account) => account.id !== user.id)].slice(0, 10);
+  try { window.localStorage.setItem(savedAccountStorageKey, JSON.stringify(next)); } catch { /* Storage can be disabled by the browser. */ }
+  return next;
+}
+
+function readSidebarCollapsed(): boolean {
+  try { return window.localStorage.getItem("helpdesk.sidebar-collapsed") === "true"; } catch { return false; }
+}
 
 type Ticket = TicketSummary & {
   requesterId?: string;
@@ -187,7 +244,7 @@ function chartPath(values: number[], maxValue: number): string {
   if (values.length === 0) return "";
   return values.map((value, index) => {
     const x = values.length === 1 ? 290 : (index / (values.length - 1)) * 580;
-    const y = 158 - (value / maxValue) * 140;
+    const y = 174 - (value / maxValue) * 168;
     return `${index === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`;
   }).join(" ");
 }
@@ -253,16 +310,17 @@ const startingTickets: Ticket[] = [
 const navByWorkspace: Record<Workspace, { title: string; links: { label: string; icon: UuiIconName }[] }[]> = {
   Requester: [
     { title: "MY WORK", links: [{ label: "My requests", icon: "ticket" }, { label: "Following", icon: "users" }] },
+    { title: "MY TOOLS", links: [{ label: "My profile", icon: "users" }] },
   ],
   Agent: [
     { title: "FAVORITES", links: [{ label: "Overview", icon: "home" }, { label: "Assigned to me", icon: "userCheck" }, { label: "Unassigned team", icon: "inbox" }, { label: "Waiting on requester", icon: "clock" }] },
     { title: "WORKSPACE", links: [{ label: "All team tickets", icon: "layers" }] },
-    { title: "MY TOOLS", links: [{ label: "My saved replies", icon: "mail" }] },
+    { title: "MY TOOLS", links: [{ label: "Saved views", icon: "layers" }, { label: "My saved replies", icon: "mail" }, { label: "My profile", icon: "users" }] },
   ],
   Admin: [
     { title: "OVERVIEW", links: [{ label: "Overview", icon: "home" }, { label: "All tickets", icon: "inbox" }] },
-    { title: "ADMINISTRATION", links: [{ label: "People & roles", icon: "users" }, { label: "Roles & permissions", icon: "userCheck" }, { label: "Teams & routing", icon: "building" }, { label: "Forms & categories", icon: "fileAttachment" }, { label: "Saved replies", icon: "mail" }, { label: "Settings", icon: "settings" }] },
-    { title: "MY TOOLS", links: [{ label: "My saved replies", icon: "mail" }] },
+    { title: "ADMINISTRATION", links: [{ label: "People & roles", icon: "users" }, { label: "Roles & permissions", icon: "userCheck" }, { label: "Teams & routing", icon: "building" }, { label: "Forms & categories", icon: "fileAttachment" }, { label: "Saved views", icon: "layers" }, { label: "Saved replies", icon: "mail" }, { label: "Settings", icon: "settings" }] },
+    { title: "MY TOOLS", links: [{ label: "My saved replies", icon: "mail" }, { label: "My profile", icon: "users" }] },
   ],
 };
 
@@ -306,8 +364,15 @@ function App() {
   const [currentUser, setCurrentUser] = useState<SignedInUser | null>(null);
   const [workspace, setWorkspace] = useState<Workspace>("Agent");
   const [activeNav, setActiveNav] = useState("Overview");
-  const [darkMode, setDarkMode] = useState(false);
+  const [darkMode, setDarkMode] = useState(() => document.documentElement.dataset.theme === "dark");
+  const [systemDarkMode, setSystemDarkMode] = useState(() => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false);
   const [branding, setBranding] = useState<OrganizationBranding>(defaultBranding);
+  const [savedViews, setSavedViews] = useState<SavedView[]>(defaultSavedViews);
+  const [organizationSavedViews, setOrganizationSavedViews] = useState<SavedView[]>(defaultSavedViews);
+  const [customSavedViews, setCustomSavedViews] = useState<SavedView[]>([]);
+  const [disabledOrganizationViewIds, setDisabledOrganizationViewIds] = useState<string[]>([]);
+  const [isSavedViewsPersonalized, setIsSavedViewsPersonalized] = useState(false);
+  const [brandingLoaded, setBrandingLoaded] = useState(false);
   const [isThemeMenuOpen, setIsThemeMenuOpen] = useState(false);
   const [themeSaveError, setThemeSaveError] = useState("");
   const [previewThemePreference, setPreviewThemePreference] = useState<ThemePreference>("organization");
@@ -320,6 +385,19 @@ function App() {
   const [isDashboardLoading, setIsDashboardLoading] = useState(false);
   const [dashboardRetry, setDashboardRetry] = useState(0);
   const [query, setQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [globalSearchTickets, setGlobalSearchTickets] = useState<{ ticket: Ticket; workspace: Workspace }[]>([]);
+  const [isGlobalSearchLoading, setIsGlobalSearchLoading] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(readSidebarCollapsed);
+  const [savedAccounts, setSavedAccounts] = useState<SavedBrowserAccount[]>(readSavedAccounts);
+  const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
+  const [accountSwitcherError, setAccountSwitcherError] = useState("");
+  const [authNotice, setAuthNotice] = useState("");
+  const [isAccountActionBusy, setIsAccountActionBusy] = useState(false);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [volumeRange, setVolumeRange] = useState<7 | 30>(30);
+  const [selectedTicketIds, setSelectedTicketIds] = useState<string[]>([]);
+  const [lastSeenActivityAt, setLastSeenActivityAt] = useState(0);
   const [ticketPage, setTicketPage] = useState(1);
   const [isNewTicketOpen, setIsNewTicketOpen] = useState(false);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
@@ -334,6 +412,7 @@ function App() {
   const [ticketFormError, setTicketFormError] = useState("");
   const [isCreatingTicket, setIsCreatingTicket] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const dashboardScopeKey = useRef("");
   const isApplePlatform = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
   const searchShortcutModifier = isApplePlatform ? "⌘" : "Ctrl";
 
@@ -372,15 +451,74 @@ function App() {
         const payload = await response.json() as { branding: OrganizationBranding };
         if (active) setBranding(payload.branding);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => { if (active) setBrandingLoaded(true); });
     return () => { active = false; };
   }, []);
 
   useEffect(() => {
+    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+    const updateDeviceTheme = () => setSystemDarkMode(mediaQuery.matches);
+    updateDeviceTheme();
+    mediaQuery.addEventListener("change", updateDeviceTheme);
+    return () => mediaQuery.removeEventListener("change", updateDeviceTheme);
+  }, []);
+
+  useEffect(() => {
+    if (!currentUser || (!userHasPermission(currentUser, "tickets.view_team") && !userHasPermission(currentUser, "tickets.view_all"))) {
+      setSavedViews(defaultSavedViews);
+      setOrganizationSavedViews(defaultSavedViews);
+      setCustomSavedViews([]);
+      setDisabledOrganizationViewIds([]);
+      setIsSavedViewsPersonalized(false);
+      return;
+    }
+    let active = true;
+    fetch("/api/saved-views", { credentials: "same-origin" })
+      .then(async (response) => {
+        const payload = await response.json().catch(() => null) as SavedViewsResponse | null;
+        if (!response.ok || !payload || !Array.isArray(payload.savedViews) || !Array.isArray(payload.organizationSavedViews) || !Array.isArray(payload.customSavedViews) || !Array.isArray(payload.disabledOrganizationViewIds)) throw new Error("Saved views could not be loaded.");
+        if (active) {
+          setSavedViews(payload.savedViews);
+          setOrganizationSavedViews(payload.organizationSavedViews);
+          setCustomSavedViews(payload.customSavedViews);
+          setDisabledOrganizationViewIds(payload.disabledOrganizationViewIds);
+          setIsSavedViewsPersonalized(payload.isPersonalized);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setSavedViews(defaultSavedViews);
+          setOrganizationSavedViews(defaultSavedViews);
+          setCustomSavedViews([]);
+          setDisabledOrganizationViewIds([]);
+          setIsSavedViewsPersonalized(false);
+        }
+      });
+    return () => { active = false; };
+  }, [currentUser?.id]);
+
+  useEffect(() => {
+    if (!currentUser) {
+      setLastSeenActivityAt(0);
+      return;
+    }
+    let value = 0;
+    try { value = Number(window.localStorage.getItem(`helpdesk.notifications-seen.${currentUser.id}`) ?? 0); } catch { /* Storage can be disabled by the browser. */ }
+    const baseline = Number.isFinite(value) && value > 0 ? value : Date.now();
+    setLastSeenActivityAt(baseline);
+    try { window.localStorage.setItem(`helpdesk.notifications-seen.${currentUser.id}`, String(baseline)); } catch { /* Storage can be disabled by the browser. */ }
+  }, [currentUser?.id]);
+
+  useEffect(() => {
+    if (!brandingLoaded) return;
     const preference = currentUser?.themePreference ?? previewThemePreference;
-    const theme = preference === "organization" ? branding.defaultTheme : preference;
+    const theme = resolveTheme(preference, branding.defaultTheme, systemDarkMode);
     setDarkMode(theme === "dark");
-  }, [branding.defaultTheme, currentUser?.themePreference, previewThemePreference]);
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+    try { window.localStorage.setItem("helpdesk.theme", theme); } catch { /* Storage can be disabled by the browser. */ }
+  }, [branding.defaultTheme, brandingLoaded, currentUser?.themePreference, previewThemePreference, systemDarkMode]);
 
   useEffect(() => {
     let active = true;
@@ -432,7 +570,8 @@ function App() {
         if (userResponse.ok) {
           const result = await userResponse.json() as { user: SignedInUser };
           if (!active) return;
-          acceptUser(result.user);
+          // Restoring an active session must not silently opt the account back into quick switching.
+          acceptUser(result.user, false);
         } else if (userResponse.status === 401) {
           setAuthView("sign-in");
         } else {
@@ -500,6 +639,17 @@ function App() {
   }, [authView, currentUser, workspace]);
 
   useEffect(() => {
+    if (!currentUser || authView !== "workspace") return;
+    const refresh = () => setDashboardRetry((value) => value + 1);
+    window.addEventListener("focus", refresh);
+    const interval = window.setInterval(refresh, 60_000);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      window.clearInterval(interval);
+    };
+  }, [authView, currentUser?.id]);
+
+  useEffect(() => {
     const ticketId = new URLSearchParams(window.location.search).get("ticket");
     if (!ticketId || !currentUser || authView !== "workspace" || workspace !== "Requester") return;
     const url = new URL(window.location.href);
@@ -536,8 +686,12 @@ function App() {
     }
 
     let active = true;
-    setDashboardData(null);
-    setDashboardError("");
+    const nextScopeKey = `${currentUser.id}:${workspace}`;
+    if (dashboardScopeKey.current !== nextScopeKey) {
+      dashboardScopeKey.current = nextScopeKey;
+      setDashboardData(null);
+      setDashboardError("");
+    }
     setIsDashboardLoading(true);
     fetch(`/api/dashboard?workspace=${workspace.toLowerCase()}`, { credentials: "same-origin" })
       .then(async (response) => {
@@ -563,16 +717,39 @@ function App() {
     return () => { active = false; };
   }, [authView, currentUser, dashboardRetry, workspace]);
 
-  function acceptUser(user: SignedInUser) {
+  function acceptUser(user: SignedInUser, rememberInBrowser = false, explicitSignIn = false) {
     invitationFromUrl.current = null;
     passwordResetFromUrl.current = null;
     setInvitationToken(null);
     setPasswordResetToken(null);
+    setTickets([]);
+    setTicketDataError("");
+    setSelectedTicketId(null);
+    setSelectedTicketIds([]);
+    setDashboardData(null);
+    setDashboardError("");
+    setGlobalSearchTickets([]);
+    setIsGlobalSearchLoading(false);
+    setQuery("");
+    setSearchOpen(false);
+    setIsNotificationsOpen(false);
+    setIsMobileNavOpen(false);
+    if (explicitSignIn) setSavedAccountSuppressed(user.id, false);
     setCurrentUser(user);
+    setAuthNotice("");
     setPreviewThemePreference("organization");
     if (user.mustChangePassword) {
       setAuthView("change-password");
       return;
+    }
+    if (rememberInBrowser && !isSavedAccountSuppressed(user.id)) {
+      setSavedAccounts(rememberAccountLocally(user));
+      setAccountSwitcherError("");
+      void fetch("/api/auth/remember-account", { method: "POST", credentials: "same-origin" })
+        .then((response) => {
+          if (!response.ok) setAccountSwitcherError("This account is available now, but could not be saved for quick switching.");
+        })
+        .catch(() => setAccountSwitcherError("This account is available now, but could not be saved for quick switching."));
     }
     const allowed: Workspace[] = [];
     if (userCanUseWorkspace(user, "Requester")) allowed.push("Requester");
@@ -588,7 +765,6 @@ function App() {
   }
 
   const visibleTickets = useMemo(() => {
-    const normalizedQuery = query.trim().toLowerCase();
     const availableTickets = currentUser ? tickets : tickets.filter((ticket) => {
       if (workspace === "Requester") {
         return ticket.requester === "Alex Morgan" || ticket.id === "HD-2839" || ticket.id === "HD-2835";
@@ -597,26 +773,27 @@ function App() {
       return true;
     });
     return availableTickets.filter((ticket) => {
-      const matchesQuery = normalizedQuery.length === 0 || [ticket.id, ticket.subject, ticket.requester, ticket.category].some((field) => field.toLowerCase().includes(normalizedQuery));
       const matchesNav = (() => {
+        const savedView = savedViews.find((view) => view.id === activeNav);
+        if (savedView) return savedView.priorityKeys.includes(priorityKeyForTicket(ticket.priorityKey, ticket.priority));
         if (activeNav === "Assigned to me") return currentUser ? ticket.assignee === currentUser.displayName || ticket.isCoAssignee === true : ticket.assignee === "You";
         if (activeNav === "Unassigned team") return ticket.assignee === null;
         if (activeNav === "Waiting on requester") return ticket.status === "Waiting on requester";
         if (activeNav === "My requests") return currentUser ? ticket.requesterId === currentUser.id : ticket.requester === "Alex Morgan";
         if (activeNav === "Following") return currentUser ? ticket.isFollowing === true : ticket.id === "HD-2839" || ticket.id === "HD-2835";
-        if (activeNav === "High priority") return ticket.priority === "High" || ticket.priority === "Urgent";
-        if (activeNav === "Urgent") return ticket.priority === "Urgent";
         return true;
       })();
-      return matchesQuery && matchesNav;
+      return matchesNav;
     });
-  }, [activeNav, currentUser, query, tickets, workspace]);
+  }, [activeNav, currentUser, savedViews, tickets, workspace]);
 
   const ticketsPerPage = 6;
   const ticketPageCount = Math.max(1, Math.ceil(visibleTickets.length / ticketsPerPage));
   const currentTicketPage = Math.min(ticketPage, ticketPageCount);
   const ticketPageStart = (currentTicketPage - 1) * ticketsPerPage;
   const pageTickets = visibleTickets.slice(ticketPageStart, ticketPageStart + ticketsPerPage);
+  const selectedOnPageCount = pageTickets.filter((ticket) => selectedTicketIds.includes(ticket.id)).length;
+  const isPageFullySelected = pageTickets.length > 0 && selectedOnPageCount === pageTickets.length;
   const displayedTicketStart = visibleTickets.length === 0 ? 0 : ticketPageStart + 1;
   const displayedTicketEnd = Math.min(ticketPageStart + ticketsPerPage, visibleTickets.length);
   const pageWindowStart = Math.max(1, Math.min(currentTicketPage - 1, ticketPageCount - 2));
@@ -627,13 +804,14 @@ function App() {
 
   useEffect(() => {
     setTicketPage(1);
-  }, [activeNav, query, workspace]);
+  }, [activeNav, workspace]);
 
   useEffect(() => {
     setTicketPage((page) => Math.min(page, Math.max(1, Math.ceil(visibleTickets.length / ticketsPerPage))));
   }, [ticketsPerPage, visibleTickets.length]);
 
-  const pageHeading = activeNav === "Overview" ? "Overview" : activeNav;
+  const activeSavedView = savedViews.find((view) => view.id === activeNav);
+  const pageHeading = activeSavedView?.name ?? (activeNav === "Overview" ? "Overview" : activeNav);
   const pageDescriptionByNav: Record<string, string> = {
     Overview: workspace === "Requester"
       ? "Keep track of your requests and replies."
@@ -647,8 +825,8 @@ function App() {
     "Waiting on requester": "Tickets paused while the requester replies.",
     "All team tickets": "Requests visible to your team.",
     "All tickets": "Review and manage requests across the organization.",
-    "High priority": "High and urgent requests that need attention.",
-    Urgent: "Urgent requests that need attention now.",
+    "Saved views": "Choose which shared views appear in your sidebar and customize your own shortcuts.",
+    "My profile": "Update your personal information and sign-in password.",
     "People & roles": "Manage who can access HelpDesk and the roles they hold.",
     "Roles & permissions": "Control what each role can view and do.",
     "Teams & routing": "Organize agents and route requests to the right teams.",
@@ -657,27 +835,31 @@ function App() {
     "My saved replies": "Manage your personal shortcuts for common responses.",
     Settings: "Set organization defaults for branding, notifications, and ticket workflows.",
   };
-  const pageDescription = pageDescriptionByNav[activeNav] ?? "Manage your IT support workspace.";
+  const pageDescription = activeSavedView
+    ? `Tickets with ${activeSavedView.priorityKeys.map((key) => key.charAt(0).toUpperCase() + key.slice(1)).join(" or ")} priority.`
+    : pageDescriptionByNav[activeNav] ?? "Manage your IT support workspace.";
   const isOverviewPage = workspace === "Requester" ? activeNav === "My requests" : activeNav === "Overview";
   const overview = currentUser ? dashboardData : workspace === "Requester" ? requesterPreviewDashboard : previewDashboard;
   const unassignedCount = overview?.summary.unassigned ?? 0;
   const overviewMetrics = overview ? dashboardMetrics(overview, workspace) : [];
-  const volumeMaximum = Math.max(4, ...((overview?.volume ?? []).flatMap((day) => [day.created, day.resolved])));
-  // Five axis labels create four intervals, so keep the maximum divisible by four.
-  const chartAxisMaximum = Math.ceil(volumeMaximum / 4) * 4;
-  const createdPath = chartPath((overview?.volume ?? []).map((day) => day.created), chartAxisMaximum);
-  const resolvedPath = chartPath((overview?.volume ?? []).map((day) => day.resolved), chartAxisMaximum);
-  const areaBaselineX = overview?.volume.length === 1 ? 290 : 580;
-  const areaStartX = overview?.volume.length === 1 ? 290 : 0;
-  const createdAreaPath = createdPath ? `${createdPath} L${areaBaselineX} 160 L${areaStartX} 160 Z` : "";
-  const chartTicks = [0, 1, 2, 3, 4].map((step) => Math.round(chartAxisMaximum * (4 - step) / 4));
-  const volumeLabels = (overview?.volume ?? []).filter((_, index, days) => [0, Math.round((days.length - 1) / 4), Math.round((days.length - 1) / 2), Math.round((days.length - 1) * 3 / 4), days.length - 1].includes(index));
+  const chartVolume = (overview?.volume ?? []).slice(-volumeRange);
+  const volumeMaximum = Math.max(4, ...chartVolume.flatMap((day) => [day.created, day.resolved]));
+  // Keep five labels and four readable intervals as ticket volume grows.
+  const chartAxisStep = Math.max(1, Math.ceil(volumeMaximum / 4));
+  const chartAxisMaximum = chartAxisStep * 4;
+  const createdPath = chartPath(chartVolume.map((day) => day.created), chartAxisMaximum);
+  const resolvedPath = chartPath(chartVolume.map((day) => day.resolved), chartAxisMaximum);
+  const areaBaselineX = chartVolume.length === 1 ? 290 : 580;
+  const areaStartX = chartVolume.length === 1 ? 290 : 0;
+  const createdAreaPath = createdPath ? `${createdPath} L${areaBaselineX} 174 L${areaStartX} 174 Z` : "";
+  const chartTicks = [4, 3, 2, 1, 0].map((step) => step * chartAxisStep);
+  const volumeLabels = chartVolume.filter((_, index, days) => [0, Math.round((days.length - 1) / 4), Math.round((days.length - 1) / 2), Math.round((days.length - 1) * 3 / 4), days.length - 1].includes(index));
   const priorityMaximum = Math.max(1, ...((overview?.priorities ?? []).map((item) => item.count)));
-  const hasVolume = (overview?.volume ?? []).some((day) => day.created > 0 || day.resolved > 0);
+  const hasVolume = chartVolume.some((day) => day.created > 0 || day.resolved > 0);
   const railActivity = currentUser ? dashboardData?.activity ?? [] : workspace === "Requester" ? requesterPreviewDashboard.activity : previewDashboard.activity;
-  const railTeams = currentUser ? dashboardData?.teams ?? [] : workspace === "Requester" ? [] : previewDashboard.teams;
+  const hasNewNotifications = Boolean(currentUser && railActivity.some((item) => new Date(item.createdAt).getTime() > lastSeenActivityAt));
   const selectedThemePreference = currentUser?.themePreference ?? previewThemePreference;
-  const brandAccentStyle = branding.brandColor ? { "--brand-accent": branding.brandColor } as CSSProperties : undefined;
+  const brandAccentStyle = brandAccentStyles(branding.brandColor);
   const adminPermissionByLink: Record<string, string | string[]> = {
     "People & roles": "admin.people",
     "Roles & permissions": "admin.roles",
@@ -693,6 +875,7 @@ function App() {
     links: group.links.filter((link) => {
       const required = adminPermissionByLink[link.label];
       const permissions = Array.isArray(required) ? required : required ? [required] : [];
+      if (link.label === "Saved views") return !currentUser || userHasPermission(currentUser, "tickets.view_team") || userHasPermission(currentUser, "tickets.view_all");
       return permissions.length === 0 || !currentUser || permissions.some((permission) => userHasPermission(currentUser, permission));
     }),
   })).filter((group) => group.links.length > 0);
@@ -701,6 +884,7 @@ function App() {
     ?? activeTicketFormCategories[0]
     ?? defaultTicketFormCategories[0]!;
   const selectedTicket = selectedTicketId ? tickets.find((ticket) => ticket.id === selectedTicketId) ?? null : null;
+  const hasRightRail = isNotificationsOpen;
   const profileName = currentUser?.displayName ?? "Alex Morgan";
   const profileInitials = profileName.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase();
   const workspaceChoices: Workspace[] = currentUser
@@ -708,12 +892,80 @@ function App() {
     : ["Requester", "Agent", "Admin"];
   const canCreateTicket = !currentUser || (workspace !== "Agent" && userHasPermission(currentUser, "tickets.create"));
 
+  useEffect(() => {
+    const term = query.trim();
+    if (!currentUser || !searchOpen || term.length < 2) {
+      setGlobalSearchTickets([]);
+      setIsGlobalSearchLoading(false);
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setIsGlobalSearchLoading(true);
+      const scopes = (["Requester", "Agent", "Admin"] as const).filter((candidate) => userCanUseWorkspace(currentUser, candidate));
+      void Promise.all(scopes.map(async (scope) => {
+        const response = await fetch(`/api/tickets?workspace=${scope.toLowerCase()}`, { credentials: "same-origin" });
+        if (!response.ok) throw new Error("Ticket search is unavailable.");
+        const payload = await response.json() as { tickets: ApiTicket[] };
+        return payload.tickets.map((ticket) => ({ ticket: fromApiTicket(ticket), workspace: scope }));
+      })).then((results) => {
+        if (active) {
+          const unique = new Map<string, { ticket: Ticket; workspace: Workspace }>();
+          for (const result of results.flat()) unique.set(result.ticket.apiId ?? result.ticket.id, result);
+          setGlobalSearchTickets([...unique.values()]);
+        }
+      }).catch(() => {
+        if (active) setGlobalSearchTickets([]);
+      }).finally(() => {
+        if (active) setIsGlobalSearchLoading(false);
+      });
+    }, 180);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [currentUser?.id, query, searchOpen]);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    function closeSearchOnOutsideClick(event: PointerEvent) {
+      const target = event.target;
+      if (target instanceof Element && !target.closest(".search-box")) {
+        setSearchOpen(false);
+        searchRef.current?.blur();
+      }
+    }
+    document.addEventListener("pointerdown", closeSearchOnOutsideClick);
+    return () => document.removeEventListener("pointerdown", closeSearchOnOutsideClick);
+  }, [searchOpen]);
+
+  const searchablePages: AppSearchResult[] = workspaceChoices.flatMap((scope) => navByWorkspace[scope].flatMap((group) => group.links
+    .filter((link) => {
+      const required = adminPermissionByLink[link.label];
+      const permissions = Array.isArray(required) ? required : required ? [required] : [];
+      return !currentUser || permissions.length === 0 || permissions.some((permission) => userHasPermission(currentUser, permission));
+    })
+    .map((link) => ({ id: `page-${scope}-${link.label}`, kind: "Page" as const, label: link.label, detail: `${scope} workspace`, workspace: scope }))));
+  if (workspaceChoices.some((scope) => scope !== "Requester")) {
+    searchablePages.push(...savedViews.map((view) => ({ id: `saved-view-${view.id}`, kind: "Page" as const, label: view.name, detail: "Saved view", workspace: workspaceChoices.includes("Admin") ? "Admin" as const : "Agent" as const, savedViewId: view.id })));
+  }
+  const uniqueSearchPages = [...new Map(searchablePages.map((item) => [`${item.workspace}-${item.label}`, item])).values()];
+  const normalizedSearch = query.trim().toLowerCase();
+  const matchingPages = normalizedSearch ? uniqueSearchPages.filter((item) => `${item.label} ${item.detail}`.toLowerCase().includes(normalizedSearch)).slice(0, 5) : [];
+  const matchingActions: AppSearchResult[] = normalizedSearch ? [
+    ...(canCreateTicket ? [{ id: "action-new-request", kind: "Action" as const, label: "New request", detail: "Create a ticket", action: "new-request" }] : []),
+    { id: "action-appearance", kind: "Action" as const, label: "Appearance settings", detail: "Choose organization, device, light, or dark theme", action: "appearance" },
+    ...workspaceChoices.filter((scope) => scope !== workspace).map((scope) => ({ id: `action-workspace-${scope}`, kind: "Action" as const, label: `Switch to ${scope} workspace`, detail: "Change workspace", workspace: scope, action: "workspace" })),
+  ].filter((item) => `${item.label} ${item.detail}`.toLowerCase().includes(normalizedSearch)).slice(0, 4) : [];
+  const matchingTickets: AppSearchResult[] = normalizedSearch.length >= 2 ? globalSearchTickets
+    .filter(({ ticket }) => [ticket.id, ticket.subject, ticket.requester, ticket.team, ticket.category].some((field) => field.toLowerCase().includes(normalizedSearch)))
+    .slice(0, 6)
+    .map(({ ticket, workspace: scope }) => ({ id: `ticket-${scope}-${ticket.id}`, kind: "Ticket", label: `${ticket.id} · ${ticket.subject}`, detail: `${ticket.requester} · ${scope} workspace`, workspace: scope, ticket })) : [];
+  const appSearchResults = [...matchingActions, ...matchingPages, ...matchingTickets];
+
   async function chooseThemePreference(preference: ThemePreference) {
     setThemeSaveError("");
     setIsThemeMenuOpen(false);
     const previousPreference = currentUser?.themePreference ?? previewThemePreference;
-    const previousTheme = previousPreference === "organization" ? branding.defaultTheme : previousPreference;
-    const nextTheme = preference === "organization" ? branding.defaultTheme : preference;
+    const previousTheme = resolveTheme(previousPreference, branding.defaultTheme, systemDarkMode);
+    const nextTheme = resolveTheme(preference, branding.defaultTheme, systemDarkMode);
     setDarkMode(nextTheme === "dark");
 
     if (!currentUser) {
@@ -737,10 +989,47 @@ function App() {
     }
   }
 
+  function applySavedViews(payload: SavedViewsResponse) {
+    const removedActiveSavedView = savedViews.some((view) => view.id === activeNav) && !payload.savedViews.some((view) => view.id === activeNav);
+    setSavedViews(payload.savedViews);
+    setOrganizationSavedViews(payload.organizationSavedViews);
+    setCustomSavedViews(payload.customSavedViews);
+    setDisabledOrganizationViewIds(payload.disabledOrganizationViewIds);
+    setIsSavedViewsPersonalized(payload.isPersonalized);
+    if (removedActiveSavedView) setActiveNav("Overview");
+  }
+
+  function updateCurrentUser(user: SignedInUser | null, signInNotice?: string) {
+    if (user) {
+      setCurrentUser(user);
+      if (!isSavedAccountSuppressed(user.id)) {
+        setSavedAccounts(rememberAccountLocally(user));
+        setAccountSwitcherError("");
+        void fetch("/api/auth/remember-account", { method: "POST", credentials: "same-origin" })
+          .then((response) => {
+            if (!response.ok) setAccountSwitcherError("Your password changed, but this account could not be saved for quick switching.");
+          })
+          .catch(() => setAccountSwitcherError("Your password changed, but this account could not be saved for quick switching."));
+      }
+      return;
+    }
+    setCurrentUser(null);
+    setSelectedTicketId(null);
+    setAuthNotice(signInNotice ?? "");
+    setAuthView("sign-in");
+  }
+
+  function updateProfileUser(user: SignedInUser) {
+    setCurrentUser(user);
+    if (!isSavedAccountSuppressed(user.id)) setSavedAccounts(rememberAccountLocally(user));
+  }
+
   function changeWorkspace(nextWorkspace: Workspace) {
     if (currentUser && !userCanUseWorkspace(currentUser, nextWorkspace)) return;
     setWorkspace(nextWorkspace);
     setSelectedTicketId(null);
+    setSelectedTicketIds([]);
+    setIsNotificationsOpen(false);
     setActiveNav(nextWorkspace === "Requester" ? "My requests" : "Overview");
     setIsMobileNavOpen(false);
   }
@@ -866,36 +1155,182 @@ function App() {
   }
 
   function handleSearchKey(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key === "Escape") searchRef.current?.blur();
+    if (event.key === "Escape") {
+      setSearchOpen(false);
+      searchRef.current?.blur();
+    }
+    if (event.key === "Enter" && appSearchResults[0]) {
+      event.preventDefault();
+      selectAppSearchResult(appSearchResults[0]);
+    }
+  }
+
+  function selectAppSearchResult(result: AppSearchResult) {
+    setQuery("");
+    setSearchOpen(false);
+    searchRef.current?.blur();
+    if (result.kind === "Ticket" && result.ticket && result.workspace) {
+      setWorkspace(result.workspace);
+      setActiveNav(result.workspace === "Requester" ? "My requests" : result.workspace === "Admin" ? "All tickets" : "All team tickets");
+      setTickets((current) => [result.ticket!, ...current.filter((ticket) => ticket.id !== result.ticket!.id)]);
+      setIsNotificationsOpen(false);
+      setSelectedTicketId(result.ticket.id);
+      return;
+    }
+    if (result.kind === "Page" && result.workspace) {
+      setWorkspace(result.workspace);
+      setSelectedTicketId(null);
+      setSelectedTicketIds([]);
+      setIsNotificationsOpen(false);
+      setActiveNav(result.savedViewId ?? result.label);
+      return;
+    }
+    if (result.action === "new-request") {
+      openNewTicketForm();
+    } else if (result.action === "appearance") {
+      setIsThemeMenuOpen(true);
+    } else if (result.action === "workspace" && result.workspace) {
+      changeWorkspace(result.workspace);
+    }
   }
 
   async function signOut() {
     await fetch("/api/auth/sign-out", { method: "POST", credentials: "same-origin" }).catch(() => undefined);
     setCurrentUser(null);
+    setIsAccountMenuOpen(false);
     setAuthView("sign-in");
   }
 
+  async function addAnotherAccount() {
+    if (!currentUser) return;
+    setIsAccountActionBusy(true);
+    setAccountSwitcherError("");
+    try {
+      const response = await fetch("/api/auth/remember-account", { method: "POST", credentials: "same-origin" });
+      if (!response.ok) throw new Error("Could not save this account for quick switching.");
+      setSavedAccountSuppressed(currentUser.id, false);
+      setSavedAccounts(rememberAccountLocally(currentUser));
+      await fetch("/api/auth/sign-out", { method: "POST", credentials: "same-origin" });
+      setCurrentUser(null);
+      setSelectedTicketId(null);
+      setIsAccountMenuOpen(false);
+      setAuthView("sign-in");
+    } catch (error) {
+      setAccountSwitcherError(error instanceof Error ? error.message : "Could not add another account.");
+    } finally {
+      setIsAccountActionBusy(false);
+    }
+  }
+
+  async function switchSavedAccount(account: SavedBrowserAccount) {
+    if (!currentUser || account.id === currentUser.id) return;
+    setIsAccountActionBusy(true);
+    setAccountSwitcherError("");
+    try {
+      const response = await fetch("/api/auth/switch-account", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ userId: account.id, rememberCurrentAccount: !isSavedAccountSuppressed(currentUser.id) }),
+      });
+      const payload = await response.json().catch(() => null) as { user?: SignedInUser; message?: string | string[] } | null;
+      if (!response.ok || !payload?.user) {
+        const message = Array.isArray(payload?.message) ? payload.message.join(" ") : payload?.message;
+        throw new Error(message || "Could not switch to that saved account. Sign in again to add it back.");
+      }
+      setSavedAccounts(rememberAccountLocally(payload.user));
+      acceptUser(payload.user, false);
+      setIsAccountMenuOpen(false);
+    } catch (error) {
+      setAccountSwitcherError(error instanceof Error ? error.message : "Could not switch accounts.");
+    } finally {
+      setIsAccountActionBusy(false);
+    }
+  }
+
+  async function forgetSavedAccount(account: SavedBrowserAccount) {
+    if (!currentUser) return;
+    setIsAccountActionBusy(true);
+    setAccountSwitcherError("");
+    try {
+      const response = await fetch("/api/auth/forget-account", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ userId: account.id }),
+      });
+      if (!response.ok) throw new Error("Could not remove that saved account.");
+      setSavedAccountSuppressed(account.id, true);
+      const next = readSavedAccounts().filter((item) => item.id !== account.id);
+      try { window.localStorage.setItem(savedAccountStorageKey, JSON.stringify(next)); } catch { /* Storage can be disabled by the browser. */ }
+      setSavedAccounts(next);
+    } catch (error) {
+      setAccountSwitcherError(error instanceof Error ? error.message : "Could not remove that saved account.");
+    } finally {
+      setIsAccountActionBusy(false);
+    }
+  }
+
+  function toggleNotifications() {
+    if (isNotificationsOpen) {
+      setIsNotificationsOpen(false);
+      return;
+    }
+    const newestActivity = Math.max(0, ...railActivity.map((item) => new Date(item.createdAt).getTime()));
+    const seenAt = Math.max(Date.now(), newestActivity);
+    setLastSeenActivityAt(seenAt);
+    if (currentUser) {
+      try { window.localStorage.setItem(`helpdesk.notifications-seen.${currentUser.id}`, String(seenAt)); } catch { /* Storage can be disabled by the browser. */ }
+    }
+    setIsNotificationsOpen(true);
+  }
+
   if (authView !== "workspace") {
-    return <AuthScreen view={authView} invitationToken={invitationToken} passwordResetToken={passwordResetToken} darkMode={darkMode} organizationName={branding.name} logoUrl={branding.logoUrl} brandColor={branding.brandColor} onToggleTheme={() => setDarkMode((value) => !value)} onAuthenticated={acceptUser} onRetry={() => { setAuthView("loading"); setAuthCheck((value) => value + 1); }} onRequestPasswordReset={() => setAuthView("request-password-reset")} onGoToSignIn={() => { setPasswordResetToken(null); passwordResetFromUrl.current = null; setAuthView("sign-in"); }} setupAvailable={setupAvailable} />;
+    return <AuthScreen view={authView} invitationToken={invitationToken} passwordResetToken={passwordResetToken} darkMode={darkMode} organizationName={branding.name} logoUrl={branding.logoUrl} brandColor={branding.brandColor} notice={authNotice} onToggleTheme={() => setDarkMode((value) => {
+      const next = !value;
+      const theme = next ? "dark" : "light";
+      document.documentElement.dataset.theme = theme;
+      document.documentElement.style.colorScheme = theme;
+      try { window.localStorage.setItem("helpdesk.theme", theme); } catch { /* Storage can be disabled by the browser. */ }
+      return next;
+    })} onAuthenticated={(user) => acceptUser(user, true, true)} onRetry={() => { setAuthView("loading"); setAuthCheck((value) => value + 1); }} onRequestPasswordReset={() => setAuthView("request-password-reset")} onGoToSignIn={() => { setPasswordResetToken(null); passwordResetFromUrl.current = null; setAuthView("sign-in"); }} setupAvailable={setupAvailable} />;
   }
 
   return (
-    <div className={"app-shell " + (darkMode ? "theme-dark" : "theme-light")} style={brandAccentStyle}>
+    <div className={"app-shell " + (darkMode ? "theme-dark" : "theme-light") + (isSidebarCollapsed ? " sidebar-collapsed" : "") + (hasRightRail ? " app-shell-rail-open" : "")} style={brandAccentStyle}>
       {isMobileNavOpen && <button className="mobile-scrim" aria-label="Close navigation" onClick={() => setIsMobileNavOpen(false)} />}
 
       <aside className={"sidebar " + (isMobileNavOpen ? "sidebar-open" : "")} aria-label="Main navigation">
         <div className="brand-row">
           {branding.logoUrl ? <img className="organization-logo" src={branding.logoUrl} alt="" referrerPolicy="no-referrer" /> : <div className="brand-mark" aria-hidden="true" style={branding.brandColor ? { outlineColor: branding.brandColor } : undefined}><span /></div>}
           <span className="brand-name">{branding.name}</span>
-          <button className="icon-button sidebar-collapse" aria-label="Collapse navigation"><PanelLeft size={17} strokeWidth={1.7} /></button>
+          <button className="icon-button sidebar-collapse" aria-label={isSidebarCollapsed ? "Expand navigation" : "Collapse navigation"} title={isSidebarCollapsed ? "Expand navigation" : "Collapse navigation"} onClick={() => setIsSidebarCollapsed((collapsed) => {
+            const next = !collapsed;
+            try { window.localStorage.setItem("helpdesk.sidebar-collapsed", String(next)); } catch { /* Storage can be disabled by the browser. */ }
+            return next;
+          })}>{isSidebarCollapsed ? <PanelLeftOpen size={17} strokeWidth={1.7} /> : <PanelLeft size={17} strokeWidth={1.7} />}</button>
           <button className="icon-button mobile-close" aria-label="Close navigation" onClick={() => setIsMobileNavOpen(false)}><X size={18} /></button>
         </div>
 
-        <div className="profile-switcher">
-          <div className="user-avatar user-avatar-sky">{profileInitials}</div>
-          <div className="profile-copy"><strong>{profileName}</strong><span>{workspace === "Admin" ? "Organization admin" : "IT Support"}</span></div>
+        <button className="profile-switcher" type="button" aria-expanded={isAccountMenuOpen} aria-controls="profile-account-menu" onClick={() => { setAccountSwitcherError(""); setIsAccountMenuOpen((open) => !open); }}>
+          <span className="user-avatar user-avatar-sky">{currentUser?.avatarDataUrl ? <img src={currentUser.avatarDataUrl} alt="" /> : profileInitials}</span>
+          <span className="profile-copy"><strong>{profileName}</strong><span>{workspace === "Admin" ? "Organization admin" : workspace === "Agent" ? "IT Support" : "Requester"}</span></span>
           <ChevronDown size={15} className="profile-chevron" />
-        </div>
+        </button>
+        {isAccountMenuOpen && <div id="profile-account-menu" className="profile-account-menu">
+          <div className="profile-account-menu-heading">Signed-in accounts</div>
+          {savedAccounts.length === 0 && <p className="profile-account-empty">Your account will appear here for quick switching.</p>}
+          {savedAccounts.map((account) => <div className="profile-account-row" key={account.id}>
+            <button type="button" className="profile-account-choice" disabled={isAccountActionBusy || account.id === currentUser?.id} onClick={() => void switchSavedAccount(account)}>
+              <span className="profile-account-initials">{account.displayName.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase()}</span>
+              <span className="profile-account-copy"><strong>{account.displayName}</strong><small>{account.email}</small></span>
+              <span className="profile-account-state">{account.id === currentUser?.id ? "Active" : "Switch"}</span>
+            </button>
+            <button type="button" className="profile-account-remove" disabled={isAccountActionBusy} aria-label={`Remove ${account.email} from quick switching`} title="Remove from quick switching" onClick={() => void forgetSavedAccount(account)}><X size={13} /></button>
+          </div>)}
+          {currentUser && <button className="profile-account-add" type="button" disabled={isAccountActionBusy} onClick={() => void addAnotherAccount()}><Plus size={14} />Add another account</button>}
+          {accountSwitcherError && <p className="profile-account-error" role="alert">{accountSwitcherError}</p>}
+        </div>}
 
         <div className="nav-scroll">
           <div className="nav-group">
@@ -917,6 +1352,8 @@ function App() {
                   <button className={"nav-link " + (activeNav === label ? "nav-link-active" : "")} key={label} onClick={() => {
                     setActiveNav(label);
                     setSelectedTicketId(null);
+                    setSelectedTicketIds([]);
+                    setIsNotificationsOpen(false);
                     setIsMobileNavOpen(false);
                   }}>
                     <UuiIcon name={icon} size={16} />
@@ -931,16 +1368,9 @@ function App() {
           {workspace !== "Requester" && (
             <div className="nav-group nav-group-spaced">
               <div className="nav-section-label">SAVED VIEWS</div>
-              <button className="nav-link" onClick={() => setActiveNav("High priority")}><span className="nav-dot nav-dot-blue" /> High priority</button>
-              <button className="nav-link" onClick={() => setActiveNav("Urgent")}><span className="nav-dot nav-dot-red" /> Urgent
-              </button>
+              {savedViews.map((view) => <button className={"nav-link saved-view-link " + (activeNav === view.id ? "nav-link-active" : "")} key={view.id} title={view.name} aria-label={view.name} onClick={() => { setActiveNav(view.id); setSelectedTicketId(null); setSelectedTicketIds([]); setIsNotificationsOpen(false); setIsMobileNavOpen(false); }}><span className="nav-dot" style={{ backgroundColor: view.color }} /><span className="nav-link-label">{view.name}</span></button>)}
             </div>
           )}
-        </div>
-
-        <div className="sidebar-footer">
-          <button className="nav-link"><HelpCircle size={16} strokeWidth={1.7} /><span>Help center</span></button>
-          <div className="sidebar-build-label">HelpDesk · v0.1 preview</div>
         </div>
       </aside>
 
@@ -949,25 +1379,31 @@ function App() {
           <button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setIsMobileNavOpen(true)}><Menu size={19} /></button>
           <div className="breadcrumb"><span>Workspace</span><ChevronRight size={13} /><strong>{workspace === "Requester" ? "My Requests" : workspace === "Admin" ? "Admin Workspace" : "Agent Workspace"}</strong></div>
           <div className="topbar-actions">
-            <label className="search-box">
+            <div className="search-box">
               <Search size={16} strokeWidth={1.8} />
-              <input ref={searchRef} type="search" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={handleSearchKey} placeholder="Search tickets" aria-label="Search tickets" aria-keyshortcuts={isApplePlatform ? "Meta+K" : "Control+K"} />
+              <input ref={searchRef} type="search" value={query} onFocus={() => setSearchOpen(true)} onChange={(event) => setQuery(event.target.value)} onKeyDown={handleSearchKey} placeholder="Search HelpDesk" aria-label="Search tickets, pages, and actions" aria-keyshortcuts={isApplePlatform ? "Meta+K" : "Control+K"} aria-expanded={searchOpen && Boolean(query.trim())} aria-controls="global-search-results" />
               <kbd aria-label={`Shortcut ${searchShortcutModifier} K`}>{isApplePlatform ? <Command size={11} /> : <span>{searchShortcutModifier}</span>} K</kbd>
-            </label>
+              {searchOpen && query.trim() && <div id="global-search-results" className="global-search-results" aria-label="Search results" onMouseDown={(event) => event.preventDefault()}>
+                {matchingActions.length > 0 && <div className="global-search-group"><span>Actions</span>{matchingActions.map((result) => <button key={result.id} type="button" onClick={() => selectAppSearchResult(result)}><strong>{result.label}</strong><small>{result.detail}</small></button>)}</div>}
+                {matchingPages.length > 0 && <div className="global-search-group"><span>Pages</span>{matchingPages.map((result) => <button key={result.id} type="button" onClick={() => selectAppSearchResult(result)}><strong>{result.label}</strong><small>{result.detail}</small></button>)}</div>}
+                {matchingTickets.length > 0 && <div className="global-search-group"><span>Tickets</span>{matchingTickets.map((result) => <button key={result.id} type="button" onClick={() => selectAppSearchResult(result)}><strong>{result.label}</strong><small>{result.detail}</small></button>)}</div>}
+                {isGlobalSearchLoading && <p className="global-search-state">Searching tickets…</p>}
+                {!isGlobalSearchLoading && appSearchResults.length === 0 && <p className="global-search-state">No matching pages, actions, or tickets.</p>}
+              </div>}
+            </div>
             <div className="theme-control">
               <button className="icon-button theme-toggle" aria-label="Appearance settings" aria-expanded={isThemeMenuOpen} onClick={() => { setIsThemeMenuOpen((value) => !value); setThemeSaveError(""); }}>{darkMode ? <Sun size={17} strokeWidth={1.7} /> : <Moon size={17} strokeWidth={1.7} />}</button>
               {isThemeMenuOpen && <div className="theme-menu" role="group" aria-label="Theme preference">
                 <strong>Appearance</strong>
                 <button type="button" className="theme-option" aria-pressed={selectedThemePreference === "organization"} onClick={() => void chooseThemePreference("organization")}><span>Organization default</span><small>{branding.defaultTheme === "dark" ? "Dark" : "Light"}</small></button>
+                <button type="button" className="theme-option" aria-pressed={selectedThemePreference === "device"} onClick={() => void chooseThemePreference("device")}><span>Device default</span><small>{systemDarkMode ? "Dark" : "Light"}{selectedThemePreference === "device" ? <CheckCircle2 size={14} /> : null}</small></button>
                 <button type="button" className="theme-option" aria-pressed={selectedThemePreference === "light"} onClick={() => void chooseThemePreference("light")}><span>Light</span>{selectedThemePreference === "light" && <CheckCircle2 size={14} />}</button>
                 <button type="button" className="theme-option" aria-pressed={selectedThemePreference === "dark"} onClick={() => void chooseThemePreference("dark")}><span>Dark</span>{selectedThemePreference === "dark" && <CheckCircle2 size={14} />}</button>
                 {themeSaveError && <p className="theme-menu-error" role="alert">{themeSaveError}</p>}
               </div>}
             </div>
-            <button className="icon-button topbar-help" aria-label="Help"><HelpCircle size={17} strokeWidth={1.7} /></button>
-            <button className="icon-button topbar-notifications" aria-label="Notifications"><Bell size={17} strokeWidth={1.7} /><span className="notification-dot" /></button>
-            {currentUser && <button className="signout-button" onClick={() => void signOut()} aria-label={`Sign out ${profileName}`}><LogOut size={14} /><span>Sign out</span></button>}
-            <button className="topbar-avatar user-avatar user-avatar-sky" aria-label="Account menu">{profileInitials}</button>
+            <button type="button" className="icon-button topbar-notifications" aria-label="Notifications" aria-expanded={isNotificationsOpen} aria-controls="notifications-rail" onClick={toggleNotifications}><Bell size={17} strokeWidth={1.7} />{hasNewNotifications && <span className="notification-dot" />}</button>
+            {currentUser && <button className="signout-button" onClick={() => void signOut()} aria-label={`Sign out ${profileName}`} title="Sign out"><LogOut size={14} /><span>Sign out</span></button>}
           </div>
         </header>
 
@@ -986,8 +1422,12 @@ function App() {
               attachmentNotice={attachmentNotice}
               formCategories={ticketFormCategories}
             />
-          ) : activeNav === "Settings" ? <>
-            <AdminSettingsPage onBrandingUpdated={setBranding} canManageSettings={!currentUser || userHasPermission(currentUser, "admin.settings")} canManageBranding={!currentUser || userHasPermission(currentUser, "admin.branding")} />
+          ) : activeNav === "My profile" ? <>
+            <UserProfilePage user={currentUser} onUserUpdated={updateProfileUser} onPasswordUpdated={updateCurrentUser} />
+          </> : activeNav === "Saved views" ? <>
+            <AdminSavedViewsPage savedViews={savedViews} organizationSavedViews={organizationSavedViews} customSavedViews={customSavedViews} disabledOrganizationViewIds={disabledOrganizationViewIds} isPersonalized={isSavedViewsPersonalized} onSavedViewsSaved={applySavedViews} />
+          </> : activeNav === "Settings" ? <>
+            <AdminSettingsPage onBrandingUpdated={setBranding} organizationSavedViews={organizationSavedViews} onSavedViewsSaved={applySavedViews} canManageSettings={!currentUser || userHasPermission(currentUser, "admin.settings")} canManageBranding={!currentUser || userHasPermission(currentUser, "admin.branding")} />
           </> : activeNav === "Forms & categories" ? <>
             <AdminFormsPage />
           </> : activeNav === "People & roles" ? <>
@@ -1007,7 +1447,6 @@ function App() {
           </div>
 
           {isOverviewPage && <>
-            <div className="overview-data-label"><span>{currentUser ? "Live organization data" : "Sample preview data"}</span></div>
             {currentUser && isDashboardLoading && <section className="dashboard-state" role="status">Loading overview…</section>}
             {currentUser && dashboardError && !isDashboardLoading && <section className="dashboard-state dashboard-state-error" role="alert"><div><strong>Overview unavailable</strong><p>{dashboardError}</p></div><button className="quiet-button" onClick={() => setDashboardRetry((value) => value + 1)}>Try again</button></section>}
             {overview && (!currentUser || (!isDashboardLoading && !dashboardError)) && <>
@@ -1041,14 +1480,14 @@ function App() {
 
               {workspace !== "Requester" && <section className="insights-grid" aria-label="Ticket insights">
                 <article className="panel volume-panel">
-                  <div className="panel-heading"><div><h2>Ticket volume</h2><p>Requests over the last 30 days</p></div><button className="range-select">Last 30 days <ChevronDown size={14} /></button></div>
+                  <div className="panel-heading"><div><h2>Ticket volume</h2><p>Requests over the last {volumeRange} days</p></div><label className="range-select-label"><span className="sr-only">Ticket volume period</span><select className="range-select" aria-label="Ticket volume period" value={volumeRange} onChange={(event) => setVolumeRange(Number(event.target.value) as 7 | 30)}><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option></select><ChevronDown size={14} aria-hidden="true" /></label></div>
                   <div className="chart-legend"><span><i className="legend-dot legend-dot-black" /> Tickets created</span><span><i className="legend-dot legend-dot-blue" /> Tickets resolved</span></div>
                   <div className="chart-wrap" aria-label="Ticket volume over the last 30 days">
                     <div className="chart-y-labels">{chartTicks.map((tick, index) => <span key={index}>{tick}</span>)}</div>
                     {hasVolume ? <>
                       <svg className="volume-chart" viewBox="0 0 580 180" role="img" aria-label="Line chart comparing tickets created and resolved" preserveAspectRatio="none">
                         <defs><linearGradient id="ticket-area" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="var(--chart-area)" stopOpacity="0.5" /><stop offset="100%" stopColor="var(--chart-area)" stopOpacity="0" /></linearGradient></defs>
-                        <path className="chart-gridline" d="M0 18H580 M0 53H580 M0 88H580 M0 123H580 M0 158H580" />
+                        <path className="chart-gridline" d="M0 6H580 M0 48H580 M0 90H580 M0 132H580 M0 174H580" />
                         <path className="chart-area" d={createdAreaPath} />
                         <path className="chart-line chart-line-primary" d={createdPath} />
                         <path className="chart-line chart-line-secondary" d={resolvedPath} />
@@ -1059,7 +1498,7 @@ function App() {
                 </article>
 
                 <article className="panel priority-panel">
-                  <div className="panel-heading"><div><h2>By priority</h2><p>Open requests by level</p></div><button className="more-button" aria-label="Priority breakdown"><MoreHorizontal size={19} /></button></div>
+                  <div className="panel-heading"><div><h2>By priority</h2><p>Open requests by level</p></div></div>
                   <div className="priority-total"><strong>{overview.summary.open}</strong><span>open tickets</span></div>
                   {overview.priorities.length > 0 ? <div className="priority-list">
                     {overview.priorities.map((item) => <div className="priority-row" key={item.key}>
@@ -1075,24 +1514,24 @@ function App() {
           </>}
 
           <section className="panel queue-panel">
-            <div className="panel-heading queue-heading"><div><h2>{workspace === "Requester" ? "Your requests" : activeNav === "Overview" ? "Team queue" : activeNav}</h2><p>{workspace === "Requester" ? "Recent activity on your IT requests" : "Tickets that may need your attention"}</p></div><div className="queue-actions"><span className="demo-label">{currentUser ? "Live queue" : "Preview data"}</span><button className="icon-button queue-more" aria-label="More ticket list options"><MoreHorizontal size={19} /></button></div></div>
+            <div className="panel-heading queue-heading"><div><h2>{workspace === "Requester" ? "Your requests" : activeNav === "Overview" ? "Team queue" : pageHeading}</h2><p>{workspace === "Requester" ? "Recent activity on your IT requests" : "Tickets that may need your attention"}</p></div></div>
             {ticketDataError && currentUser && <div className="ticket-data-error" role="alert">{ticketDataError}</div>}
             <div className="ticket-table-wrap">
               <table className={"ticket-table " + (workspace === "Requester" ? "ticket-table-requester" : "")}>
-                <thead><tr>{workspace !== "Requester" && <th className="checkbox-cell"><input aria-label="Select all tickets" type="checkbox" /></th>}<th>Ticket</th>{workspace !== "Requester" && <><th>Requester</th><th>Team</th></>}<th>Priority</th><th>Status</th><th>Updated</th>{workspace !== "Requester" && <th aria-label="More actions" />}</tr></thead>
+                <thead><tr>{workspace !== "Requester" && <th className="checkbox-cell"><input aria-label="Select all tickets on this page" type="checkbox" checked={isPageFullySelected} ref={(input) => { if (input) input.indeterminate = selectedOnPageCount > 0 && !isPageFullySelected; }} onChange={(event) => setSelectedTicketIds((current) => event.target.checked ? [...new Set([...current, ...pageTickets.map((ticket) => ticket.id)])] : current.filter((id) => !pageTickets.some((ticket) => ticket.id === id)))} /></th>}<th>Ticket</th>{workspace !== "Requester" && <><th>Requester</th><th>Team</th></>}<th>Priority</th><th>Status</th><th>Updated</th></tr></thead>
                 <tbody>
                   {isTicketListLoading && <tr><td colSpan={workspace === "Requester" ? 4 : 8} className="empty-state">Loading tickets…</td></tr>}
                   {!isTicketListLoading && pageTickets.map((ticket) => (
                     <tr key={ticket.id}>
-                      {workspace !== "Requester" && <td className="checkbox-cell"><input aria-label={"Select " + ticket.id} type="checkbox" /></td>}
+                      {workspace !== "Requester" && <td className="checkbox-cell"><input aria-label={"Select " + ticket.id} type="checkbox" checked={selectedTicketIds.includes(ticket.id)} onChange={(event) => setSelectedTicketIds((current) => event.target.checked ? [...current, ticket.id] : current.filter((id) => id !== ticket.id))} /></td>}
                       <td><div className="ticket-cell"><span className="ticket-id">{ticket.id}</span><button type="button" className="ticket-open-button" onClick={() => setSelectedTicketId(ticket.id)}>{ticket.subject}</button></div></td>
                       {workspace !== "Requester" && <><td><div className="requester-cell"><span className="user-avatar table-avatar">{ticket.initials}</span><span>{ticket.requester}</span></div></td>
                       <td><span className="team-cell">{ticket.team}</span></td></>}
                       <td><PriorityBadge priority={ticket.priority} /></td><td><StatusLabel status={ticket.status} /></td>
-                      <td><span className="updated-cell">{ticket.updated}</span></td>{workspace !== "Requester" && <td><button className="row-more" aria-label={"More actions for " + ticket.id}><MoreHorizontal size={17} /></button></td>}
+                      <td><span className="updated-cell">{ticket.updated}</span></td>
                     </tr>
                   ))}
-                  {!isTicketListLoading && visibleTickets.length === 0 && <tr><td colSpan={workspace === "Requester" ? 4 : 8} className="empty-state">{ticketDataError ? "The queue is unavailable." : currentUser ? "No tickets in this view yet." : "No tickets match this view."}</td></tr>}
+                  {!isTicketListLoading && visibleTickets.length === 0 && <tr><td colSpan={workspace === "Requester" ? 4 : 7} className="empty-state">{ticketDataError ? "The queue is unavailable." : currentUser ? "No tickets in this view yet." : "No tickets match this view."}</td></tr>}
                 </tbody>
               </table>
             </div>
@@ -1107,7 +1546,8 @@ function App() {
               ))}
             </div>
             <div className="table-footer">
-              <span>Showing {displayedTicketStart}{displayedTicketEnd > displayedTicketStart ? `–${displayedTicketEnd}` : ""} of {visibleTickets.length} tickets</span>
+              <span>{workspace !== "Requester" && selectedOnPageCount > 0 ? `${selectedOnPageCount} selected on this page · ` : ""}Showing {displayedTicketStart}{displayedTicketEnd > displayedTicketStart ? `–${displayedTicketEnd}` : ""} of {visibleTickets.length} tickets</span>
+              {workspace !== "Requester" && selectedOnPageCount > 0 && <button type="button" className="quiet-button ticket-selection-clear" onClick={() => setSelectedTicketIds((current) => current.filter((id) => !pageTickets.some((ticket) => ticket.id === id)))}>Clear selection</button>}
               {ticketPageCount > 1 && <div className="pagination" aria-label="Ticket list pagination">
                 <button type="button" aria-label="Previous page" onClick={() => setTicketPage(currentTicketPage - 1)} disabled={currentTicketPage === 1}>‹</button>
                 {visiblePageNumbers.map((page) => <button
@@ -1123,97 +1563,13 @@ function App() {
             </div>
           </section>
           </>}
-          <footer className="page-footer"><span>© {branding.name}</span><a href="#support">Support</a><a href="#about">About</a><span>Self-hosted IT support</span></footer>
         </main>
       </section>
 
-      <aside className="activity-rail" aria-label={selectedTicket ? "Ticket information" : workspace === "Requester" ? "Your updates" : activeNav === "Settings" ? "Organization settings help" : activeNav === "Forms & categories" ? "Forms and categories help" : activeNav === "People & roles" ? "People and roles help" : activeNav === "Roles & permissions" ? "Roles and permissions help" : activeNav === "Saved replies" || activeNav === "My saved replies" ? "Saved reply library help" : "Activity and team updates"}>
-        {selectedTicket ? <>
-          <section className="rail-section ticket-info-section">
-            <div className="rail-heading"><h2>Ticket details</h2></div>
-            <dl className="ticket-info-list">
-              <div><dt>Status</dt><dd><StatusLabel status={selectedTicket.status} /></dd></div>
-              <div><dt>Priority</dt><dd><PriorityBadge priority={selectedTicket.priority} /></dd></div>
-              <div><dt>Category</dt><dd>{selectedTicket.category}</dd></div>
-              <div><dt>Team</dt><dd>{selectedTicket.team}</dd></div>
-              <div><dt>Assignee</dt><dd>{selectedTicket.assignee ?? "Unassigned"}</dd></div>
-              <div><dt>Requester</dt><dd>{selectedTicket.requester}</dd></div>
-            </dl>
-          </section>
-          <section className="rail-section requester-help-section">
-            <div className="rail-heading"><h2>Next step</h2></div>
-            <p>{workspace === "Requester" ? "Reply here if you have more information for the IT team." : "Use a public reply to update the requester, or add a private note for your team."}</p>
-          </section>
-        </> : activeNav === "Settings" ? <>
-          <section className="rail-section requester-help-section">
-            <div className="rail-heading"><h2>Settings scope</h2></div>
-            <p>Email, closure, and retention policies apply across the organization. Only admins can change them.</p>
-          </section>
-          <section className="rail-section requester-help-section">
-            <div className="rail-heading"><h2>Mail delivery</h2></div>
-            <p>SMTP relay details stay in the server environment. The email panel shows whether delivery is configured.</p>
-          </section>
-          <section className="rail-section requester-help-section">
-            <div className="rail-heading"><h2>Existing tickets</h2></div>
-            <p>Review any records a retention change would remove before applying it. Ticket details and attachments have separate timers.</p>
-          </section>
-        </> : activeNav === "Forms & categories" ? <>
-          <section className="rail-section requester-help-section">
-            <div className="rail-heading"><h2>Request forms</h2></div>
-            <p>Each category can collect the details that help your IT team handle that type of request.</p>
-          </section>
-          <section className="rail-section requester-help-section">
-            <div className="rail-heading"><h2>Routing</h2></div>
-            <p>New tickets go to the selected team’s shared queue. Agents can transfer tickets later from the ticket details.</p>
-          </section>
-          <section className="rail-section requester-help-section">
-            <div className="rail-heading"><h2>Existing tickets</h2></div>
-            <p>Deactivating a category keeps it on existing tickets and removes it from new requests.</p>
-          </section>
-        </> : activeNav === "People & roles" ? <>
-          <section className="rail-section requester-help-section">
-            <div className="rail-heading"><h2>Workspace roles</h2></div>
-            <p>Requester, Agent, and Admin can be combined on one account. The active workspace controls the actions shown in HelpDesk.</p>
-          </section>
-          <section className="rail-section requester-help-section">
-            <div className="rail-heading"><h2>First sign-in</h2></div>
-            <p>Share the generated temporary password with the person. They must replace it before they can open tickets or settings.</p>
-          </section>
-          <section className="rail-section requester-help-section">
-            <div className="rail-heading"><h2>Account access</h2></div>
-            <p>Pausing an account prevents sign-in. Keep at least one active organization admin.</p>
-          </section>
-        </> : activeNav === "Saved replies" ? <>
-          <section className="rail-section requester-help-section">
-            <div className="rail-heading"><h2>Shared responses</h2></div>
-            <p>Administrators manage the organization’s reply library. Agents can insert a response and edit it before sending.</p>
-          </section>
-          <section className="rail-section requester-help-section">
-            <div className="rail-heading"><h2>Ticket visibility</h2></div>
-            <p>Saved replies only appear in staff ticket conversations and do not send until an agent submits the reply.</p>
-          </section>
-        </> : activeNav === "My saved replies" ? <>
-          <section className="rail-section requester-help-section">
-            <div className="rail-heading"><h2>Personal responses</h2></div>
-            <p>Only you can manage and see these saved replies. Organization replies remain available alongside them in the ticket composer.</p>
-          </section>
-          <section className="rail-section requester-help-section">
-            <div className="rail-heading"><h2>Public and internal</h2></div>
-            <p>Mark internal templates carefully. HelpDesk asks before an internal template is sent as a public reply.</p>
-          </section>
-        </> : activeNav === "Roles & permissions" ? <>
-          <section className="rail-section requester-help-section">
-            <div className="rail-heading"><h2>Role scope</h2></div>
-            <p>Ticket visibility scopes determine which workspace a role can enter. Other permissions control actions within that scope.</p>
-          </section>
-          <section className="rail-section requester-help-section">
-            <div className="rail-heading"><h2>Standard roles</h2></div>
-            <p>Requester, Agent, and Admin stay protected. Create custom roles for narrower access and assign them from People &amp; roles.</p>
-          </section>
-        </> : <>
-          <section className="rail-section activity-section">
-            <div className="rail-heading"><h2>{workspace === "Requester" ? "Recent updates" : "Recent activity"}</h2><span className="notification-count">{currentUser ? "Live" : "Preview"}</span></div>
-            {currentUser && isDashboardLoading ? <p className="rail-empty-state">Loading activity…</p> : currentUser && dashboardError ? <p className="rail-empty-state">Activity is unavailable.</p> : railActivity.length === 0 ? <p className="rail-empty-state">No recent activity.</p> : <div className="activity-list">{railActivity.map((item, index) => {
+      {isNotificationsOpen && <aside id="notifications-rail" className="activity-rail" aria-label="Notifications">
+        <section className="rail-section activity-section">
+            <div className="rail-heading"><div><h2>Notifications</h2><p>Updates from tickets in your access scope.</p></div><button className="icon-button rail-close" type="button" aria-label="Close notifications" onClick={() => setIsNotificationsOpen(false)}><X size={16} /></button></div>
+            {currentUser && isDashboardLoading ? <p className="rail-empty-state" role="status">Loading notifications…</p> : currentUser && dashboardError ? <p className="rail-empty-state">Notifications are unavailable.</p> : railActivity.length === 0 ? <p className="rail-empty-state">No recent ticket updates.</p> : <div className="activity-list">{railActivity.map((item, index) => {
               const initials = item.actorName.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase();
               const avatarClass = ["lavender", "mint", "sky"][index % 3];
               return <div className="activity-item" key={item.id}>
@@ -1221,26 +1577,8 @@ function App() {
                 <div><strong>{item.actorName} {activityVerbs[item.eventKey] ?? "updated the ticket"}</strong><span>HD-{item.ticketNumber} · {item.title}</span><span>{relativeTime(item.createdAt)}</span></div>
               </div>;
             })}</div>}
-          </section>
-          {workspace !== "Requester" && <section className="rail-section team-section">
-            <div className="rail-heading"><h2>Team workload</h2><span className="notification-count">{currentUser ? "Your teams" : "Preview"}</span></div>
-            {currentUser && isDashboardLoading ? <p className="rail-empty-state">Loading teams…</p> : currentUser && dashboardError ? <p className="rail-empty-state">Team workload is unavailable.</p> : railTeams.length === 0 ? <p className="rail-empty-state">No teams are available in this view.</p> : railTeams.map((team, index) => {
-              const initials = team.name.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase();
-              const avatarClass = ["lavender", "mint", "sky"][index % 3];
-              return <div className="team-member team-workload-item" key={team.id}>
-                <span className={"user-avatar activity-avatar avatar-" + avatarClass}>{initials}</span>
-                <div><strong>{team.name}</strong><span>{team.activeAgents} active agent{team.activeAgents === 1 ? "" : "s"}</span></div>
-                <span className="team-load-count"><strong>{team.openTickets}</strong><small>{team.unassignedTickets} unassigned</small></span>
-              </div>;
-            })}
-          </section>}
-          {workspace === "Requester" && <section className="rail-section requester-help-section">
-            <div className="rail-heading"><h2>Helpful tips</h2></div>
-            <p>Reply to a request or add an attachment from its details. The IT team will be notified by email.</p>
-            <button className="rail-link">How requests work <ChevronRight size={13} /></button>
-          </section>}
-        </>}
-      </aside>
+        </section>
+      </aside>}
 
       {isNewTicketOpen && (
         <div className="modal-backdrop" role="presentation">

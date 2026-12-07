@@ -1,16 +1,20 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Patch, Post, UnauthorizedException } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, HttpCode, Patch, Post, Req, Res, UnauthorizedException } from "@nestjs/common";
 import {
   CurrentUser,
   Public,
+  SessionService,
   SignInService,
+  type SessionRecord,
 } from "@nestjs/authentication";
 import { Throttle, minutes } from "@nestjs/throttler";
 import type { AuthUser, ThemePreference } from "./auth.types.js";
 import { accountEmail, accountEmailAndIp } from "./account-email.js";
-import { AuthService, validateBootstrapInput, validateSignupInput } from "./auth.service.js";
+import { AuthService, validateBootstrapInput, validateProfileInput, validateSignupInput } from "./auth.service.js";
 import { AccountInvitationsService, parseAcceptInvitation } from "./account-invitations.service.js";
 import { PasswordResetService, parseCompletePasswordReset, parseRequestPasswordReset } from "./password-reset.service.js";
 import { MfaPolicyService } from "./mfa-policy.service.js";
+import { assertStrongPassword } from "./password-policy.js";
+import { UserRepository } from "./user.repository.js";
 
 export interface AuthEntryResponse {
   user?: AuthUser;
@@ -22,6 +26,17 @@ interface SignInBody {
   email: string;
   password: string;
 }
+
+interface SessionRequest {
+  headers: Record<string, string | string[] | undefined>;
+  method?: string;
+}
+
+interface CookieResponse {
+  appendHeader(name: string, value: string): void;
+}
+
+const userIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function parseSignInBody(body: unknown): SignInBody {
   if (!body || typeof body !== "object") throw new UnauthorizedException("Invalid email or password.");
@@ -39,8 +54,8 @@ function parseThemePreference(body: unknown): ThemePreference {
     throw new BadRequestException("Choose a valid appearance preference.");
   }
   const preference = (body as Record<string, unknown>).themePreference;
-  if (preference !== "organization" && preference !== "light" && preference !== "dark") {
-    throw new BadRequestException("Choose the organization default, light, or dark theme.");
+  if (preference !== "organization" && preference !== "device" && preference !== "light" && preference !== "dark") {
+    throw new BadRequestException("Choose the organization default, device default, light, or dark theme.");
   }
   return preference;
 }
@@ -53,6 +68,8 @@ export class AuthController {
     private readonly invitations: AccountInvitationsService,
     private readonly passwordReset: PasswordResetService,
     private readonly mfaPolicy: MfaPolicyService,
+    private readonly sessions: SessionService,
+    private readonly users: UserRepository,
   ) {}
 
   @Public()
@@ -129,6 +146,99 @@ export class AuthController {
     return { themePreference };
   }
 
+  @Patch("profile")
+  @HttpCode(200)
+  async updateProfile(@CurrentUser() user: AuthUser, @Body() body: unknown) {
+    return { user: await this.auth.updateProfile(user.id, validateProfileInput(body)) };
+  }
+
+  @Post("remember-account")
+  @HttpCode(200)
+  async rememberCurrentAccount(
+    @CurrentUser() user: AuthUser,
+    @Req() request: SessionRequest,
+    @Res({ passthrough: true }) response: CookieResponse,
+  ): Promise<{ user: Pick<AuthUser, "id" | "email" | "displayName"> }> {
+    const current = await this.currentSession(user, request);
+    const name = accountCookieName(user.id);
+    const existing = await this.sessions.validate(readCookie(request.headers.cookie, name));
+    if (existing?.userId !== user.id) {
+      const saved = await this.sessions.create(user.id, { mfa: current.mfa, metadata: current.metadata });
+      response.appendHeader("Set-Cookie", renameCookie(saved.cookie, name));
+    }
+    return { user: { id: user.id, email: user.email, displayName: user.displayName } };
+  }
+
+  @Post("switch-account")
+  @HttpCode(200)
+  async switchAccount(
+    @CurrentUser() user: AuthUser,
+    @Body() body: unknown,
+    @Req() request: SessionRequest,
+    @Res({ passthrough: true }) response: CookieResponse,
+  ): Promise<{ user: AuthUser }> {
+    const record = body && typeof body === "object" && !Array.isArray(body)
+      ? body as Record<string, unknown>
+      : {};
+    const requestedId = record.userId;
+    const rememberCurrentAccount = record.rememberCurrentAccount === undefined ? true : record.rememberCurrentAccount;
+    if (typeof requestedId !== "string" || !userIdPattern.test(requestedId)) {
+      throw new BadRequestException("Choose a valid saved account.");
+    }
+    if (typeof rememberCurrentAccount !== "boolean") {
+      throw new BadRequestException("Choose whether to keep this account available for quick switching.");
+    }
+    if (requestedId === user.id) return { user };
+
+    const current = await this.currentSession(user, request);
+    const savedName = accountCookieName(requestedId);
+    const saved = await this.sessions.validate(readCookie(request.headers.cookie, savedName));
+    if (!saved || saved.userId !== requestedId) throw new UnauthorizedException("That saved account has expired. Sign in again to add it back.");
+
+    const targetUser = await this.users.findActiveById(requestedId);
+    if (!targetUser) throw new UnauthorizedException("That account is no longer active.");
+    if (await this.mfaPolicy.requiresEnrollment(targetUser)) {
+      throw new UnauthorizedException("That account needs to complete authenticator setup. Sign in again to continue.");
+    }
+
+    const currentSavedName = accountCookieName(user.id);
+    const currentSaved = await this.sessions.validate(readCookie(request.headers.cookie, currentSavedName));
+    if (currentSaved?.userId === user.id) await this.sessions.revoke(currentSaved.id, { userId: user.id });
+    const preserveCurrent = rememberCurrentAccount
+      ? await this.sessions.create(user.id, { mfa: current.mfa, metadata: current.metadata })
+      : null;
+    const targetActive = await this.sessions.create(requestedId, { mfa: saved.mfa, metadata: saved.metadata });
+    await this.sessions.revoke(current.id, { userId: user.id });
+    await this.auth.markSignedIn(requestedId);
+    if (preserveCurrent) response.appendHeader("Set-Cookie", renameCookie(preserveCurrent.cookie, currentSavedName));
+    else response.appendHeader("Set-Cookie", renameCookie(this.sessions.clearCookie(), currentSavedName));
+    response.appendHeader("Set-Cookie", targetActive.cookie);
+    return { user: targetUser };
+  }
+
+  @Post("forget-account")
+  @HttpCode(200)
+  async forgetSavedAccount(
+    @CurrentUser() user: AuthUser,
+    @Body() body: unknown,
+    @Req() request: SessionRequest,
+    @Res({ passthrough: true }) response: CookieResponse,
+  ): Promise<{ success: true }> {
+    const requestedId = body && typeof body === "object" && !Array.isArray(body)
+      ? (body as Record<string, unknown>).userId
+      : null;
+    if (typeof requestedId !== "string" || !userIdPattern.test(requestedId)) {
+      throw new BadRequestException("Choose a valid saved account.");
+    }
+    const name = accountCookieName(requestedId);
+    const token = readCookie(request.headers.cookie, name);
+    const saved = await this.sessions.validate(token);
+    if (saved?.userId === requestedId) await this.sessions.revoke(saved.id, { userId: requestedId });
+    const clear = this.sessions.clearCookie();
+    response.appendHeader("Set-Cookie", renameCookie(clear, name));
+    return { success: true };
+  }
+
   @Public()
   @Patch("change-password")
   @HttpCode(200)
@@ -157,6 +267,33 @@ export class AuthController {
     if (await this.mfaPolicy.requiresEnrollment(user)) return { user, mfaSetupRequired: true };
     return { user };
   }
+
+  private async currentSession(user: AuthUser, request: SessionRequest): Promise<SessionRecord> {
+    const session = await this.sessions.validate(this.sessions.tokenFrom(request));
+    if (!session || session.userId !== user.id || session.mfa === "pending") {
+      throw new UnauthorizedException("Sign in again to manage saved accounts.");
+    }
+    return session;
+  }
+}
+
+function accountCookieName(userId: string): string {
+  return `helpdesk_account_${userId.toLowerCase()}`;
+}
+
+function readCookie(cookieHeader: string | string[] | undefined, name: string): string | undefined {
+  const header = Array.isArray(cookieHeader) ? cookieHeader.join("; ") : cookieHeader;
+  if (!header) return undefined;
+  for (const part of header.split(";")) {
+    const separator = part.indexOf("=");
+    if (separator < 0 || part.slice(0, separator).trim() !== name) continue;
+    return part.slice(separator + 1).trim();
+  }
+  return undefined;
+}
+
+function renameCookie(cookie: string, name: string): string {
+  return cookie.replace(/^[^=]+=/, `${name}=`);
 }
 
 function parseChangePassword(body: unknown): { email: string; currentPassword: string; newPassword: string } {
@@ -173,9 +310,7 @@ function parseChangePassword(body: unknown): { email: string; currentPassword: s
   if (!currentPassword || Buffer.byteLength(currentPassword, "utf8") > 4096) {
     throw new BadRequestException("Enter your current password.");
   }
-  if (newPassword.length < 12 || Buffer.byteLength(newPassword, "utf8") > 4096) {
-    throw new BadRequestException("Use a new password with at least 12 characters and at most 4 KiB.");
-  }
+  assertStrongPassword(newPassword, "new password");
   return { email, currentPassword, newPassword };
 }
 

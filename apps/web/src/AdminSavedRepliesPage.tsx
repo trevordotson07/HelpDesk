@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { AlertCircle, Check, MessageSquareText, Plus, Save, Trash2, X } from "lucide-react";
+import { AlertCircle, Check, MessageSquareText, Plus, Save, Send, ShieldCheck, Trash2, X } from "lucide-react";
+import { AdminCreateModal } from "./AdminCreateModal.js";
+import { AdminSummaryTiles } from "./AdminSummaryTiles.js";
 
 type SavedReply = {
   id: string;
@@ -35,6 +37,7 @@ export function AdminSavedRepliesPage({ personal = false, canUseInternal = true 
   const [newBody, setNewBody] = useState("");
   const [newVisibility, setNewVisibility] = useState<Visibility>("public");
   const [isCreating, setIsCreating] = useState(false);
+  const [showCreateForm, setShowCreateForm] = useState(false);
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
   const [message, setMessage] = useState("");
@@ -63,6 +66,7 @@ export function AdminSavedRepliesPage({ personal = false, canUseInternal = true 
       if (!response.ok || !payload?.reply) throw new Error(readMessage(payload?.message, "The saved reply could not be created."));
       setReplies((current) => [...current.filter((item) => item.id !== payload.reply!.id), payload.reply!].sort((left, right) => left.name.localeCompare(right.name)));
       setNewName(""); setNewBody(""); setNewVisibility("public");
+      setShowCreateForm(false);
       setMessage(personal ? "Saved reply added to your library." : "Saved reply added to the organization library.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "The saved reply could not be created.");
@@ -106,18 +110,27 @@ export function AdminSavedRepliesPage({ personal = false, canUseInternal = true 
   return <div className="admin-saved-replies-page">
     <div className="page-heading-row teams-page-heading">
       <div><h1>{personal ? "My saved replies" : "Saved replies"}</h1><p className="page-description">{personal ? "Keep your own common updates ready to add to ticket replies." : "Keep organization-wide updates consistent across your support team."}</p></div>
+      <button type="button" className="primary-button people-add-button" onClick={() => { setShowCreateForm(true); setError(""); setMessage(""); }}><Plus size={15} />Add reply</button>
     </div>
-    {error && <div className="settings-alert settings-alert-error" role="alert">{error}</div>}
+    {error && !showCreateForm && <div className="settings-alert settings-alert-error" role="alert">{error}</div>}
     {message && <div className="settings-alert settings-alert-success" role="status"><Check size={14} />{message}</div>}
 
-    <form className="panel saved-reply-create" onSubmit={(event) => void createReply(event)}>
-      <div className="panel-heading people-create-heading"><div className="people-section-icon"><MessageSquareText size={16} /></div><div><h2>Add a saved reply</h2><p>{personal ? "Only you can see and manage these messages." : "Agents and administrators can use these shared messages."}</p></div></div>
-      <label className="form-field"><span>Reply name <b>*</b></span><input required maxLength={80} value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="e.g. Request received" /></label>
-      <label className="form-field"><span>Message <b>*</b></span><textarea required rows={4} maxLength={10_000} value={newBody} onChange={(event) => setNewBody(event.target.value)} placeholder="Write the response you use often." /></label>
-      <label className="form-field"><span>Use as</span><select value={newVisibility} onChange={(event) => setNewVisibility(event.target.value as Visibility)}><option value="public">Public reply</option>{canUseInternal && <option value="internal">Internal note</option>}</select></label>
-      <small>Placeholders: {"{{requester_name}}, {{ticket_number}}, {{ticket_title}}, {{team_name}}."}</small>
-      <div className="saved-reply-create-footer"><span>Up to 10,000 characters</span><button className="primary-button" type="submit" disabled={isCreating || !newName.trim() || !newBody.trim()}><Plus size={14} />{isCreating ? "Adding…" : "Add reply"}</button></div>
-    </form>
+    {showCreateForm && <AdminCreateModal title="Add a saved reply" description={personal ? "Only you can see and manage these messages." : "Agents and administrators can use these shared messages."} eyebrow={personal ? "PERSONAL" : "ORGANIZATION"} onClose={() => setShowCreateForm(false)} busy={isCreating}>
+      <form className="admin-create-form saved-reply-create" onSubmit={(event) => void createReply(event)}>
+        {error && <div className="settings-alert settings-alert-error" role="alert">{error}</div>}
+        <label className="form-field"><span>Reply name <b>*</b></span><input autoFocus required maxLength={80} value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="e.g. Request received" /></label>
+        <label className="form-field"><span>Message <b>*</b></span><textarea required rows={4} maxLength={10_000} value={newBody} onChange={(event) => setNewBody(event.target.value)} placeholder="Write the response you use often." /></label>
+        <label className="form-field"><span>Use as</span><select value={newVisibility} onChange={(event) => setNewVisibility(event.target.value as Visibility)}><option value="public">Public reply</option>{canUseInternal && <option value="internal">Internal note</option>}</select></label>
+        <small>Placeholders: {"{{requester_name}}, {{ticket_number}}, {{ticket_title}}, {{team_name}}."}</small>
+        <div className="saved-reply-create-footer"><span>Up to 10,000 characters</span><button className="primary-button" type="submit" disabled={isCreating || !newName.trim() || !newBody.trim()}><Plus size={14} />{isCreating ? "Adding…" : "Add reply"}</button></div>
+      </form>
+    </AdminCreateModal>}
+
+    <AdminSummaryTiles label="Saved reply summary" metrics={[
+      { label: "Saved replies", value: isLoading ? "…" : visibleReplies.length, icon: <MessageSquareText size={15} /> },
+      { label: "Public replies", value: isLoading ? "…" : visibleReplies.filter((reply) => reply.visibility === "public").length, icon: <Send size={15} />, tone: "blue" },
+      { label: "Internal notes", value: isLoading ? "…" : visibleReplies.filter((reply) => reply.visibility === "internal").length, icon: <ShieldCheck size={15} />, tone: "violet" },
+    ]} />
 
     <section className="panel saved-reply-directory" aria-labelledby="saved-replies-title">
       <div className="panel-heading teams-directory-heading"><div><h2 id="saved-replies-title">{libraryName}</h2><p>{isLoading ? "Loading saved responses…" : loadError ? "Saved responses could not be loaded" : `${visibleReplies.length} saved response${visibleReplies.length === 1 ? "" : "s"}`} · {personal ? "private to your account" : "available to staff immediately"}</p></div></div>
@@ -149,11 +162,12 @@ function SavedReplyEditor({ reply, canUseInternal, onSave, onDelete }: {
   useEffect(() => { setName(reply.name); setBody(reply.body); setVisibility(reply.visibility); }, [reply.name, reply.body, reply.visibility]);
   const isDirty = name.trim() !== reply.name || body.trim() !== reply.body || visibility !== reply.visibility;
 
-  return <form className="saved-reply-card" onSubmit={(event) => {
+  return <details className="saved-reply-card">
+    <summary className="saved-reply-card-heading"><div><strong>{reply.name}</strong><span>{reply.visibility === "internal" ? "Internal note" : "Public reply"} · Updated {new Date(reply.updatedAt).toLocaleDateString()}</span></div><MessageSquareText size={15} /></summary>
+    <form className="saved-reply-card-form" onSubmit={(event) => {
     event.preventDefault();
     onSave({ name: name.trim(), body: body.trim(), visibility });
   }}>
-    <div className="saved-reply-card-heading"><div><strong>{reply.name}</strong><span>{visibility === "internal" ? "Internal note" : "Public reply"} · Updated {new Date(reply.updatedAt).toLocaleDateString()}</span></div><MessageSquareText size={15} /></div>
     <div className="saved-reply-edit-fields">
       <label className="form-field"><span>Reply name</span><input required maxLength={80} value={name} onChange={(event) => setName(event.target.value)} /></label>
       <label className="form-field"><span>Message</span><textarea required rows={3} maxLength={10_000} value={body} onChange={(event) => setBody(event.target.value)} /></label>
@@ -164,5 +178,6 @@ function SavedReplyEditor({ reply, canUseInternal, onSave, onDelete }: {
       <div>{isConfirmingDelete ? <><span className="saved-reply-confirm-label">Remove this reply?</span><button type="button" className="quiet-button" onClick={() => setIsConfirmingDelete(false)}><X size={13} />Keep it</button><button type="button" className="quiet-button saved-reply-delete-confirm" onClick={onDelete}><Trash2 size={13} />Remove</button></> : <button type="button" className="quiet-button saved-reply-delete" onClick={() => setIsConfirmingDelete(true)}><Trash2 size={13} />Remove</button>}
         <button className="primary-button" type="submit" disabled={!isDirty || !name.trim() || !body.trim()}><Save size={13} />Save changes</button></div>
     </div>
-  </form>;
+    </form>
+  </details>;
 }

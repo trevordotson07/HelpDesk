@@ -444,12 +444,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .attachment-notice { margin: 0 16px 12px; }
 .ticket-detail-error { padding: 8px 12px; border: 1px solid #f0d5d2; border-radius: 8px; background: #fff5f4; color: #a34942; font-size: var(--uui-type-12); line-height: 1.45; }
 .theme-dark .ticket-detail-error { border-color: #68433f; background: #483330; color: #f2b5ad; }
-.ticket-info-list { display: grid; gap: 12px; margin: 0; }
-.ticket-info-list > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.ticket-info-list dt { color: var(--muted); font-size: var(--uui-type-12); }
-.ticket-info-list dd { max-width: 62%; margin: 0; color: var(--secondary); font-size: var(--uui-type-12); text-align: right; overflow-wrap: anywhere; }
-.ticket-info-list .priority-badge { min-height: 20px; font-size: var(--uui-type-12); }
-.ticket-info-list .status-label { font-size: var(--uui-type-12); }
 .ticket-state-notice { display: grid; gap: 4px; padding: 16px 16px; border: 1px solid var(--border); background: var(--soft); }
 .ticket-state-notice strong { color: var(--text); font-size: var(--uui-type-12); font-weight: 550; }
 .ticket-state-notice p { margin: 0; color: var(--muted); font-size: var(--uui-type-12); line-height: 1.45; }
@@ -514,7 +508,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .team-load-count small { color: var(--muted); font-size: var(--uui-type-12); white-space: nowrap; }
 .notification-count { color: var(--muted); font-size: var(--uui-type-12); }
 .rail-empty-state { margin: 0; color: var(--muted); font-size: var(--uui-type-12); line-height: 1.45; }
-.requester-help-section p { margin: 0; color: var(--muted); font-size: var(--uui-type-12); line-height: 1.5; }
 .sla-note { display: flex; gap: 8px; margin-top: 4px; padding: 12px; border-radius: 12px; background: var(--soft); color: #4d9b70; }
 .sla-note > span { display: flex; flex-direction: column; gap: 4px; }
 .sla-note strong { color: var(--secondary); font-size: var(--uui-type-12); font-weight: 500; }

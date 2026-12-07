@@ -10,6 +10,7 @@ import { hasPermission, requiresElevatedRoleAssignment } from "./permissions.js"
 import { UserRepository } from "./user.repository.js";
 import type { CreateAccountInput } from "./admin-people.validation.js";
 import { AdminPeopleService } from "./admin-people.service.js";
+import { assertStrongPassword } from "./password-policy.js";
 
 const INVITATION_VALID_DAYS = 7;
 
@@ -149,6 +150,7 @@ export class AccountInvitationsService {
   }
 
   async accept(input: AcceptInvitationInput): Promise<AuthUser> {
+    assertStrongPassword(input.password);
     const tokenHash = hashToken(input.token);
     const available = await this.database.query<{ id: string }>(`
       SELECT id FROM account_invitations
@@ -246,9 +248,7 @@ export function parseAcceptInvitation(value: unknown): AcceptInvitationInput {
   const token = typeof record.token === "string" ? record.token : "";
   const password = typeof record.password === "string" ? record.password : "";
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw new UnauthorizedException("This invitation link is invalid or has expired.");
-  if (password.length < 12 || Buffer.byteLength(password, "utf8") > 4096) {
-    throw new BadRequestException("Use a password with at least 12 characters and at most 4 KiB.");
-  }
+  assertStrongPassword(password);
   return { token, password };
 }
 

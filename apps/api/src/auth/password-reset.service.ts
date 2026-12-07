@@ -5,6 +5,7 @@ import type { PoolClient } from "pg";
 import { DatabaseService } from "../database/database.service.js";
 import { OrganizationSettingsService } from "../settings/organization-settings.service.js";
 import { MailerService } from "../tickets/mailer.service.js";
+import { assertStrongPassword } from "./password-policy.js";
 
 const PASSWORD_RESET_TTL_MINUTES = 60;
 const GENERIC_RESET_RESPONSE = "If an active account with that email exists and email delivery is configured, a reset link will be sent.";
@@ -89,6 +90,7 @@ export class PasswordResetService {
   }
 
   async complete(input: CompletePasswordResetInput): Promise<void> {
+    assertStrongPassword(input.password, "new password");
     const tokenHash = hashToken(input.token);
     const available = await this.database.query<{ id: string }>(`
       SELECT reset_token.id
@@ -161,9 +163,7 @@ export function parseCompletePasswordReset(value: unknown): CompletePasswordRese
   const token = typeof record.token === "string" ? record.token : "";
   const password = typeof record.password === "string" ? record.password : "";
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw invalidResetToken();
-  if (password.length < 12 || Buffer.byteLength(password, "utf8") > 4096) {
-    throw new BadRequestException("Use a password with at least 12 characters and at most 4 KiB.");
-  }
+  assertStrongPassword(password, "new password");
   return { token, password };
 }
 

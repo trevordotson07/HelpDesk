@@ -1,6 +1,8 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
 import { CalendarDays, Check, Clock3, Globe2, Mail, Plus, Save, Server, ShieldCheck, Target, Trash2, X } from "lucide-react";
 import { AdminBrandingCard, type OrganizationBranding } from "./AdminBrandingCard.js";
+import { AdminOrganizationSavedViewsSettings } from "./AdminSavedViewsPage.js";
+import type { SavedView, SavedViewsResponse } from "./saved-views.js";
 
 interface OrganizationSettings {
   appBaseUrl: string;
@@ -55,6 +57,15 @@ interface OrganizationSettings {
   };
   mfa: { requiredRoles: string[] };
 }
+
+const timeZoneOptions = (() => {
+  try {
+    const supported = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
+    return ["UTC", ...supported].filter((value, index, values) => values.indexOf(value) === index).sort((a, b) => a === "UTC" ? -1 : b === "UTC" ? 1 : a.localeCompare(b));
+  } catch {
+    return ["UTC", "America/Los_Angeles", "America/Denver", "America/Chicago", "America/New_York", "Europe/London", "Europe/Paris", "Asia/Tokyo", "Australia/Sydney"];
+  }
+})();
 
 interface SettingsResponse {
   settings: OrganizationSettings;
@@ -156,10 +167,14 @@ const emailTemplateGroups = [
 
 export function AdminSettingsPage({
   onBrandingUpdated,
+  organizationSavedViews,
+  onSavedViewsSaved,
   canManageSettings = true,
   canManageBranding = true,
 }: {
   onBrandingUpdated: (branding: OrganizationBranding) => void;
+  organizationSavedViews: SavedView[];
+  onSavedViewsSaved: (payload: SavedViewsResponse) => void;
   canManageSettings?: boolean;
   canManageBranding?: boolean;
 }) {
@@ -202,6 +217,14 @@ export function AdminSettingsPage({
       });
     return () => { active = false; };
   }, [canManageSettings]);
+
+  function expandSettingsLink(event: MouseEvent<HTMLElement>) {
+    if (!(event.target instanceof Element)) return;
+    const link = event.target.closest<HTMLAnchorElement>(".settings-section-tabs a[href^='#settings-']");
+    if (!link) return;
+    const section = document.getElementById(link.hash.slice(1));
+    if (section instanceof HTMLDetailsElement) section.open = true;
+  }
 
   function updateNotification(key: keyof OrganizationSettings["notificationRules"], checked: boolean) {
     setSettings((current) => current ? {
@@ -374,15 +397,29 @@ export function AdminSettingsPage({
         </div>
       </div>
 
+      <nav className="settings-section-tabs" aria-label="Settings sections" onClick={expandSettingsLink}>
+        {canManageBranding && <a href="#settings-branding">Branding</a>}
+        {canManageSettings && <>
+          <a href="#settings-email">Email</a>
+          <a href="#settings-account">Account access</a>
+          <a href="#settings-mfa">Security</a>
+          <a href="#settings-closure">Ticket closure</a>
+          <a href="#settings-targets">Service targets</a>
+          <a href="#settings-schedule">Business schedule</a>
+          <a href="#settings-retention">Data retention</a>
+          <a href="#settings-saved-views">Saved views</a>
+        </>}
+      </nav>
+
       {canManageBranding && <AdminBrandingCard onBrandingUpdated={onBrandingUpdated} />}
 
       {canManageSettings && isLoading && <div className="panel settings-loading" role="status">Loading organization settings…</div>}
       {canManageSettings && !isLoading && error && !settings && <div className="settings-alert settings-alert-error" role="alert">{error}</div>}
       {canManageSettings && !isLoading && settings && (
-        <form onSubmit={(event) => void save(event)} className="admin-settings-form">
-          <section className="panel settings-card" aria-labelledby="email-settings-title">
-            <div className="panel-heading settings-card-heading">
-              <div className="settings-heading-icon"><Mail size={16} strokeWidth={1.7} /></div>
+        <form id="organization-settings-form" onSubmit={(event) => void save(event)} className="admin-settings-form">
+          <details id="settings-email" className="panel settings-card settings-collapsible-card" aria-labelledby="email-settings-title">
+            <summary className="panel-heading settings-card-heading settings-collapsible-heading">
+              <div className="settings-heading-icon settings-heading-icon-blue"><Mail size={16} strokeWidth={1.7} /></div>
               <div className="settings-card-title">
                 <h2 id="email-settings-title">Email notifications</h2>
                 <p>Choose which ticket events send an email.</p>
@@ -390,7 +427,8 @@ export function AdminSettingsPage({
               <span className={"settings-status " + (smtpConfigured ? "settings-status-ready" : "settings-status-off")}>
                 <i />{smtpConfigured ? "SMTP configured" : "SMTP not configured"}
               </span>
-            </div>
+            </summary>
+            <div className="settings-collapsible-content">
 
             {!smtpConfigured && <div className="settings-callout">
               <Server size={15} strokeWidth={1.7} />
@@ -436,16 +474,19 @@ export function AdminSettingsPage({
               </div>
               <p className="settings-template-note">Templates use plain text. SMTP host, sender, and authentication details remain in the server’s <code>.env</code> file.</p>
             </div>
-          </section>
 
-          <section className="panel settings-card" aria-labelledby="account-access-title">
-            <div className="panel-heading settings-card-heading">
+            </div>
+          </details>
+
+          <details id="settings-account" className="panel settings-card settings-collapsible-card" aria-labelledby="account-access-title">
+            <summary className="panel-heading settings-card-heading settings-collapsible-heading">
               <div className="settings-heading-icon settings-heading-icon-blue"><ShieldCheck size={16} strokeWidth={1.7} /></div>
               <div className="settings-card-title">
                 <h2 id="account-access-title">Account access</h2>
                 <p>Choose how requesters can get an account.</p>
               </div>
-            </div>
+            </summary>
+            <div className="settings-collapsible-content">
             <div className="settings-business-mode-grid settings-account-access-grid">
               <label className="form-field">
                 <span>Sign-up policy</span>
@@ -474,10 +515,12 @@ export function AdminSettingsPage({
               <ShieldCheck size={15} strokeWidth={1.7} />
               <span>Self-registered accounts receive Requester access. Create agent, admin, or custom-role accounts from People &amp; roles.</span>
             </div>
-          </section>
 
-          <section className="panel settings-card" aria-labelledby="mfa-settings-title">
-            <div className="panel-heading settings-card-heading">
+            </div>
+          </details>
+
+          <details id="settings-mfa" className="panel settings-card settings-collapsible-card" aria-labelledby="mfa-settings-title">
+            <summary className="panel-heading settings-card-heading settings-collapsible-heading">
               <div className="settings-heading-icon settings-heading-icon-blue"><ShieldCheck size={16} strokeWidth={1.7} /></div>
               <div className="settings-card-title">
                 <h2 id="mfa-settings-title">Authenticator security</h2>
@@ -486,7 +529,8 @@ export function AdminSettingsPage({
               <span className={"settings-status " + (mfaConfigured ? "settings-status-ready" : "settings-status-off")}>
                 <i />{mfaConfigured ? "Available" : "Not configured"}
               </span>
-            </div>
+            </summary>
+            <div className="settings-collapsible-content">
 
             {!mfaConfigured && <div className="settings-callout">
               <Server size={15} strokeWidth={1.7} />
@@ -515,7 +559,9 @@ export function AdminSettingsPage({
               <span>Saving a changed role policy applies it immediately. Existing users in selected roles must enroll at their next request before they can use the app.</span>
             </div>}
             {JSON.stringify(settings.mfa.requiredRoles) !== JSON.stringify(savedMfaRoles) && <p className="settings-template-note">The authenticator policy has unsaved changes.</p>}
-          </section>
+
+            </div>
+          </details>
 
           {pendingImpact && <section className="settings-impact settings-retention-impact" role="alert" aria-labelledby="settings-impact-title">
             <div className="settings-impact-copy">
@@ -533,14 +579,15 @@ export function AdminSettingsPage({
             </div>
           </section>}
 
-          <section className="panel settings-card" aria-labelledby="close-settings-title">
-            <div className="panel-heading settings-card-heading">
+          <details id="settings-closure" className="panel settings-card settings-collapsible-card" aria-labelledby="close-settings-title">
+            <summary className="panel-heading settings-card-heading settings-collapsible-heading">
               <div className="settings-heading-icon settings-heading-icon-blue"><Clock3 size={16} strokeWidth={1.7} /></div>
               <div className="settings-card-title">
                 <h2 id="close-settings-title">Ticket closure</h2>
                 <p>Resolved and Cancelled tickets have separate close periods.</p>
               </div>
-            </div>
+            </summary>
+            <div className="settings-collapsible-content">
             <div className="settings-close-grid">
               <label className="form-field settings-hours-field">
                 <span>Close after resolution</span>
@@ -561,16 +608,19 @@ export function AdminSettingsPage({
                 setPendingImpact(null);
               }} aria-label="Enable satisfaction feedback" />
             </label>
-          </section>
 
-          <section className="panel settings-card" aria-labelledby="sla-settings-title">
-            <div className="panel-heading settings-card-heading">
+            </div>
+          </details>
+
+          <details id="settings-targets" className="panel settings-card settings-collapsible-card" aria-labelledby="sla-settings-title">
+            <summary className="panel-heading settings-card-heading settings-collapsible-heading">
               <div className="settings-heading-icon settings-heading-icon-blue"><Target size={16} strokeWidth={1.7} /></div>
               <div className="settings-card-title">
                 <h2 id="sla-settings-title">Service targets</h2>
                 <p>Track response and resolution targets for agents and admins.</p>
               </div>
-            </div>
+            </summary>
+            <div className="settings-collapsible-content">
             <label className="settings-event-row settings-sla-toggle">
               <span className="settings-event-copy"><strong>Enable service targets</strong><small>Show at-risk and overdue work on staff dashboards.</small></span>
               <input className="settings-checkbox" type="checkbox" checked={settings.sla.enabled} onChange={(event) => updateSla({ enabled: event.target.checked })} aria-label="Enable service targets" />
@@ -607,16 +657,19 @@ export function AdminSettingsPage({
               </label>
             </div>
             <p className="settings-retention-note">Targets use the business schedule below and are disabled by default. Email alerts go to admins and assigned agents; unassigned tickets alert agents on the routed team. SMTP must be configured to deliver them.</p>
-          </section>
 
-          <section className="panel settings-card" aria-labelledby="business-schedule-title">
-            <div className="panel-heading settings-card-heading">
+            </div>
+          </details>
+
+          <details id="settings-schedule" className="panel settings-card settings-collapsible-card" aria-labelledby="business-schedule-title">
+            <summary className="panel-heading settings-card-heading settings-collapsible-heading">
               <div className="settings-heading-icon settings-heading-icon-blue"><CalendarDays size={16} strokeWidth={1.7} /></div>
               <div className="settings-card-title">
                 <h2 id="business-schedule-title">Business schedule</h2>
                 <p>Set the work hours used by service targets.</p>
               </div>
-            </div>
+            </summary>
+            <div className="settings-collapsible-content">
             <div className="settings-business-mode-grid">
               <label className="form-field">
                 <span>Coverage mode</span>
@@ -627,8 +680,11 @@ export function AdminSettingsPage({
               </label>
               <label className="form-field">
                 <span>Time zone</span>
-                <input className="settings-timezone-input" value={settings.businessCalendar.timeZone} maxLength={100} onChange={(event) => updateBusinessCalendar({ timeZone: event.target.value })} placeholder="America/New_York" />
-                <small>Enter a valid IANA time zone, such as America/New_York.</small>
+                <select className="settings-timezone-input" value={settings.businessCalendar.timeZone} onChange={(event) => updateBusinessCalendar({ timeZone: event.target.value })}>
+                  {!timeZoneOptions.includes(settings.businessCalendar.timeZone) && <option value={settings.businessCalendar.timeZone}>{settings.businessCalendar.timeZone}</option>}
+                  {timeZoneOptions.map((timeZone) => <option key={timeZone} value={timeZone}>{timeZone.replaceAll("_", " ")}</option>)}
+                </select>
+                <small>Choose the local time zone used for schedules and service targets.</small>
               </label>
             </div>
             {settings.businessCalendar.mode === "business_hours" ? <>
@@ -653,16 +709,19 @@ export function AdminSettingsPage({
                 </div>}
               </div>
             </> : <div className="settings-callout settings-continuous-note"><Clock3 size={15} /><span>Service targets count continuously, including nights and weekends. Waiting periods pause them only when that option is enabled.</span></div>}
-          </section>
 
-          <section className="panel settings-card" aria-labelledby="retention-settings-title">
-            <div className="panel-heading settings-card-heading">
+            </div>
+          </details>
+
+          <details id="settings-retention" className="panel settings-card settings-collapsible-card" aria-labelledby="retention-settings-title">
+            <summary className="panel-heading settings-card-heading settings-collapsible-heading">
               <div className="settings-heading-icon settings-heading-icon-blue"><Trash2 size={16} strokeWidth={1.7} /></div>
               <div className="settings-card-title">
                 <h2 id="retention-settings-title">Data retention</h2>
                 <p>Choose how long closed ticket data and files stay on this server.</p>
               </div>
-            </div>
+            </summary>
+            <div className="settings-collapsible-content">
             <div className="settings-retention-list">
               {retentionFields.map((field) => {
                 const days = settings.retention[field.key];
@@ -679,18 +738,22 @@ export function AdminSettingsPage({
               })}
             </div>
             <p className="settings-retention-note">All retention options default to keeping records forever. Expired records are removed in small batches by the server.</p>
-          </section>
+
+            </div>
+          </details>
 
           {error && <div className="settings-alert settings-alert-error" role="alert">{error}</div>}
           {saveMessage && <div className="settings-alert settings-alert-success" role="status"><Check size={14} />{saveMessage}</div>}
-          <div className="settings-save-row">
-            <span><ShieldCheck size={14} /> Changes apply across the organization.</span>
-            <button type="submit" className="primary-button" disabled={isSaving}>
-              <Save size={14} />{isSaving ? "Saving…" : "Save changes"}
-            </button>
-          </div>
         </form>
       )}
+
+      {canManageSettings && <AdminOrganizationSavedViewsSettings organizationSavedViews={organizationSavedViews} onSavedViewsSaved={onSavedViewsSaved} />}
+      {canManageSettings && settings && <div className="settings-save-row">
+        <span><ShieldCheck size={14} /> Changes apply across the organization.</span>
+        <button type="submit" form="organization-settings-form" className="primary-button" disabled={isSaving}>
+          <Save size={14} />{isSaving ? "Saving…" : "Save changes"}
+        </button>
+      </div>}
     </div>
   );
 }

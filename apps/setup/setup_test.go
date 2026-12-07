@@ -435,11 +435,20 @@ func TestDownloadedInstallerVerificationUsesPlatformSecurityChecks(t *testing.T)
 		t.Fatalf("unexpected macOS verification commands: %#v", macRunner.calls)
 	}
 
+	windowsPath := `C:\Users\O'Neil\Downloads\Docker Desktop Installer.exe`
+	wantWindowsCommand := `$signature = Get-AuthenticodeSignature -LiteralPath 'C:\Users\O''Neil\Downloads\Docker Desktop Installer.exe'; if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Docker') { exit 1 }`
+	windowsArgs := []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", wantWindowsCommand}
 	windowsRunner := &fakeCommandRunner{results: map[string]commandResult{
-		fmt.Sprintf("powershell.exe -NoProfile -NonInteractive -Command %s C:\\Downloads\\Docker.exe", "$signature = Get-AuthenticodeSignature -LiteralPath $args[0]; if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Docker') { exit 1 }"): {output: "verified"},
+		strings.Join(windowsArgs, " "): {output: "verified"},
 	}}
-	if err := verifyDownloadedInstaller("windows", `C:\Downloads\Docker.exe`, windowsRunner); err != nil {
+	if got := windowsSignatureCommand(windowsPath); got != wantWindowsCommand {
+		t.Fatalf("Windows signature command = %q, want %q", got, wantWindowsCommand)
+	}
+	if err := verifyDownloadedInstaller("windows", windowsPath, windowsRunner); err != nil {
 		t.Fatal(err)
+	}
+	if len(windowsRunner.calls) != 1 || windowsRunner.calls[0] != strings.Join(windowsArgs, " ") {
+		t.Fatalf("unexpected Windows verification commands: %#v", windowsRunner.calls)
 	}
 }
 
@@ -485,7 +494,6 @@ func TestDownloadInstallerUsesDownloadsFolderAndReportsProgress(t *testing.T) {
 }
 
 func TestDownloadAndOpenVerifiesBeforeOpeningPlatformInstaller(t *testing.T) {
-	const authenticodeCommand = "$signature = Get-AuthenticodeSignature -LiteralPath $args[0]; if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Docker') { exit 1 }"
 	tests := []struct {
 		name        string
 		goos        string
@@ -520,7 +528,7 @@ func TestDownloadAndOpenVerifiesBeforeOpeningPlatformInstaller(t *testing.T) {
 			verifyCall := "hdiutil verify " + path
 			openCall := "open " + path
 			if testCase.goos == "windows" {
-				verifyCall = strings.Join([]string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", authenticodeCommand, path}, " ")
+				verifyCall = strings.Join([]string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", windowsSignatureCommand(path)}, " ")
 				openCall = path
 			}
 			verifyResult := commandResult{output: "verified"}

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Check, Network, Plus, Save, ShieldCheck, Users } from "lucide-react";
+import { AdminCreateModal } from "./AdminCreateModal.js";
+import { AdminSummaryTiles } from "./AdminSummaryTiles.js";
 
 interface ManagedTeam {
   id: string;
@@ -30,6 +32,7 @@ export function AdminTeamsPage() {
   const [memberSearch, setMemberSearch] = useState("");
   const [savingId, setSavingId] = useState("");
   const [isCreating, setIsCreating] = useState(false);
+  const [showCreateForm, setShowCreateForm] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
@@ -56,7 +59,7 @@ export function AdminTeamsPage() {
       });
       const payload = await response.json().catch(() => null) as TeamsData & { message?: string | string[] } | null;
       if (!response.ok || !payload || !Array.isArray(payload.teams)) throw new Error(readMessage(payload?.message, "The team could not be created."));
-      setData(payload); setNewName(""); setNewDescription(""); setMessage("Team created. Add agents and set its routing in Forms & categories.");
+      setData(payload); setNewName(""); setNewDescription(""); setShowCreateForm(false); setMessage("Team created. Add agents and set its routing in Forms & categories.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "The team could not be created.");
     } finally { setIsCreating(false); }
@@ -80,18 +83,25 @@ export function AdminTeamsPage() {
   return <div className="admin-teams-page">
     <div className="page-heading-row teams-page-heading">
       <div><h1>Teams &amp; routing</h1><p className="page-description">Organize agents into teams, choose the shared default, and route request categories to the right queue.</p></div>
+      <button type="button" className="primary-button people-add-button" onClick={() => { setShowCreateForm(true); setError(""); setMessage(""); }}><Plus size={15} />Create team</button>
     </div>
-    {error && <div className="settings-alert settings-alert-error" role="alert">{error}</div>}
+    {error && !showCreateForm && <div className="settings-alert settings-alert-error" role="alert">{error}</div>}
     {message && <div className="settings-alert settings-alert-success" role="status"><Check size={14} />{message}</div>}
 
-    <form className="panel teams-create-card" onSubmit={(event) => void createTeam(event)}>
-      <div className="panel-heading people-create-heading"><div className="people-section-icon"><Network size={16} /></div><div><h2>Create a team</h2><p>The shared default team is ready to use. Add more teams when your organization needs separate queues.</p></div></div>
-      <div className="teams-create-fields">
+    {showCreateForm && <AdminCreateModal title="Create a team" description="Add a team for a separate support queue. You can assign agents and configure routing after creation." onClose={() => setShowCreateForm(false)} busy={isCreating}>
+      <form className="admin-create-form teams-create-fields" onSubmit={(event) => void createTeam(event)}>
+        {error && <div className="settings-alert settings-alert-error" role="alert">{error}</div>}
         <label className="form-field"><span>Team name <b>*</b></span><input required maxLength={80} value={newName} onChange={(event) => setNewName(event.target.value)} placeholder="e.g. Workplace technology" /></label>
         <label className="form-field"><span>Description</span><input maxLength={240} value={newDescription} onChange={(event) => setNewDescription(event.target.value)} placeholder="What this team supports" /></label>
         <button className="primary-button teams-create-button" type="submit" disabled={isCreating || !newName.trim()}><Plus size={14} />{isCreating ? "Creating…" : "Create team"}</button>
-      </div>
-    </form>
+      </form>
+    </AdminCreateModal>}
+
+    <AdminSummaryTiles label="Team summary" metrics={[
+      { label: "Total teams", value: isLoading ? "…" : data?.teams.length ?? 0, icon: <Network size={15} /> },
+      { label: "Active teams", value: isLoading ? "…" : data?.teams.filter((team) => team.isActive).length ?? 0, icon: <Check size={15} />, tone: "blue" },
+      { label: "Agents in teams", value: isLoading ? "…" : new Set((data?.agents ?? []).filter((agent) => agent.teamIds.length > 0).map((agent) => agent.id)).size, icon: <Users size={15} />, tone: "violet" },
+    ]} />
 
     <section className="panel teams-directory" aria-labelledby="teams-directory-title">
       <div className="panel-heading teams-directory-heading">
@@ -140,17 +150,18 @@ function TeamEditor({
   }
 
   const selectedCount = agentIds.length;
-  return <form className="team-card" onSubmit={(event) => {
-    event.preventDefault();
-    onSave({ name: name.trim(), description: description.trim(), isActive, isDefault, agentIds });
-  }}>
-    <div className="team-card-heading">
+  return <details className="team-card">
+    <summary className="team-card-heading">
       <div className="team-card-identity"><span className="team-icon"><Network size={16} /></span><div><strong>{team.name}</strong><code>{team.key}</code></div></div>
       <div className="team-card-badges">
         {team.isDefault && <span className="team-default-pill"><Check size={11} />Default</span>}
         <span className={`settings-status ${team.isActive ? "settings-status-ready" : ""}`}><i />{team.isActive ? "Active" : "Inactive"}</span>
       </div>
-    </div>
+    </summary>
+    <form className="team-card-form" onSubmit={(event) => {
+    event.preventDefault();
+    onSave({ name: name.trim(), description: description.trim(), isActive, isDefault, agentIds });
+  }}>
     <div className="teams-edit-grid">
       <label className="form-field"><span>Team name <b>*</b></span><input required maxLength={80} value={name} onChange={(event) => setName(event.target.value)} /></label>
       <label className="form-field"><span>Description</span><input maxLength={240} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Optional description" /></label>
@@ -169,7 +180,8 @@ function TeamEditor({
       </div>}
     </div>
     <div className="team-save-row"><span><ShieldCheck size={13} />Routing changes apply to new tickets.</span><button className="quiet-button" type="submit" disabled={saving || !name.trim()}><Save size={13} />{saving ? "Saving…" : "Save team"}</button></div>
-  </form>;
+    </form>
+  </details>;
 }
 
 async function loadTeams(): Promise<TeamsData> {

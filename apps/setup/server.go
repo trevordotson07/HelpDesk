@@ -316,13 +316,17 @@ func isApprovedDockerDownloadURL(address *url.URL) bool {
 	return address != nil && address.Scheme == "https" && address.Host == "desktop.docker.com" && address.User == nil
 }
 
+func windowsSignatureCommand(path string) string {
+	quotedPath := "'" + strings.ReplaceAll(path, "'", "''") + "'"
+	return "$signature = Get-AuthenticodeSignature -LiteralPath " + quotedPath + "; if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Docker') { exit 1 }"
+}
+
 func verifyDownloadedInstaller(goos, path string, runner commandRunner) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	switch goos {
 	case "windows":
-		command := "$signature = Get-AuthenticodeSignature -LiteralPath $args[0]; if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Docker') { exit 1 }"
-		if _, err := runner.Run(ctx, "", "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command, path); err != nil {
+		if _, err := runner.Run(ctx, "", "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", windowsSignatureCommand(path)); err != nil {
 			return errors.New("Windows could not verify a valid Docker publisher signature")
 		}
 		return nil

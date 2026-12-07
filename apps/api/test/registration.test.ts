@@ -24,15 +24,15 @@ test("self-signup input normalizes the email and enforces account and password l
   assert.deepEqual(validateSignupInput({
     displayName: "  New User ",
     email: " New.User@Example.ORG ",
-    password: "long-enough-password",
+    password: "Long-enough-password1!",
   }), {
     displayName: "New User",
     email: "new.user@example.org",
-    password: "long-enough-password",
+    password: "Long-enough-password1!",
   });
-  assert.throws(() => validateSignupInput({ displayName: "User", email: "invalid", password: "long-enough-password" }), /valid email/i);
+  assert.throws(() => validateSignupInput({ displayName: "User", email: "invalid", password: "Long-enough-password1!" }), /valid email/i);
   assert.throws(() => validateSignupInput({ displayName: "User", email: "user@example.org", password: "short" }), /at least 12 characters/i);
-  assert.throws(() => validateSignupInput({ displayName: " ", email: "user@example.org", password: "long-enough-password" }), /name is required/i);
+  assert.throws(() => validateSignupInput({ displayName: " ", email: "user@example.org", password: "Long-enough-password1!" }), /name is required/i);
 });
 
 test("public signup policy is hidden until setup is complete and enabled by an allowlist", async () => {
@@ -62,7 +62,7 @@ test("self-signup requires an enabled exact domain match before hashing a passwo
     } as unknown as DatabaseService;
     const service = new AuthService(database, {} as never, { hash: async () => { hashCalls += 1; return "hash"; } } as never);
 
-    await assert.rejects(service.signup({ email, displayName: "New User", password: "long-enough-password" }), ForbiddenException);
+    await assert.rejects(service.signup({ email, displayName: "New User", password: "Long-enough-password1!" }), ForbiddenException);
     assert.equal(hashCalls, 0);
     assert.equal(transactionCalls, 0);
   }
@@ -94,14 +94,14 @@ test("approved self-signup creates only the requester role with a chosen passwor
   const user = await service.signup(validateSignupInput({
     email: "New.User@Example.org",
     displayName: "New User",
-    password: "long-enough-password",
+    password: "Long-enough-password1!",
   }));
 
   assert.equal(user.id, requester.id);
   assert.deepEqual(user.roles, ["requester"]);
   assert.equal(hashCalls, 1);
   const insert = queries.find((query) => query.sql.includes("INSERT INTO users"));
-  assert.deepEqual(insert?.values, ["new.user@example.org", "New User", "hashed:long-enough-password"]);
+  assert.deepEqual(insert?.values, ["new.user@example.org", "New User", "hashed:Long-enough-password1!"]);
   assert.match(insert?.sql ?? "", /must_change_password, email_verified[\s\S]*false, false/);
   const roleInsert = queries.find((query) => query.sql.includes("INSERT INTO user_roles"));
   assert.match(roleInsert?.sql ?? "", /key = 'requester'/);
@@ -123,7 +123,7 @@ test("signup rechecks the locked organization policy before writing an account",
   } as unknown as DatabaseService;
   const service = new AuthService(database, {} as never, { hash: async () => "hash" } as never);
 
-  await assert.rejects(service.signup({ email: "user@example.org", displayName: "New User", password: "long-enough-password" }), ForbiddenException);
+  await assert.rejects(service.signup({ email: "user@example.org", displayName: "New User", password: "Long-enough-password1!" }), ForbiddenException);
   assert.equal(userInsertReached, false);
 });
 
@@ -141,5 +141,5 @@ test("duplicate self-signup email returns a conflict", async () => {
   } as unknown as DatabaseService;
   const service = new AuthService(database, {} as never, { hash: async () => "hash" } as never);
 
-  await assert.rejects(service.signup({ email: "user@example.org", displayName: "New User", password: "long-enough-password" }), ConflictException);
+  await assert.rejects(service.signup({ email: "user@example.org", displayName: "New User", password: "Long-enough-password1!" }), ConflictException);
 });

@@ -91,12 +91,16 @@ test("PostgreSQL migrations, ticket visibility, and assignment persistence flow"
     assert.ok(migrations.rows.some((row) => row.migration_id === "013_saved_replies.sql"));
     assert.ok(migrations.rows.some((row) => row.migration_id === "014_authenticator_mfa.sql"));
     assert.ok(migrations.rows.some((row) => row.migration_id === "016_saved_reply_scopes.sql"));
+    assert.ok(migrations.rows.some((row) => row.migration_id === "017_device_theme_preference.sql"));
+    assert.ok(migrations.rows.some((row) => row.migration_id === "018_user_saved_views.sql"));
+    assert.ok(migrations.rows.some((row) => row.migration_id === "019_user_profile_image.sql"));
     await database.query("SELECT id, email, display_name, role_keys, token_hash, expires_at FROM account_invitations LIMIT 0");
     await database.query("SELECT id, user_id, token_hash, expires_at, used_at FROM password_reset_tokens LIMIT 0");
     await database.query("SELECT id, name, body, created_by, owner_id, visibility, updated_at FROM saved_replies LIMIT 0");
     await database.query("SELECT user_id, secret, confirmed, pending_secret, last_used_step FROM user_mfa_authenticators LIMIT 0");
     await database.query("SELECT user_id, code_hash FROM user_mfa_recovery_codes LIMIT 0");
     await database.query("SELECT id, user_id, attempted_at FROM user_mfa_failures LIMIT 0");
+    await database.query("SELECT theme_preference, saved_views, avatar_data FROM users LIMIT 0");
 
     const ticketsRepository = new ticketRepositoryModule.TicketsRepository(database);
     const forms = new formsModule.OrganizationFormsService(database);
@@ -105,6 +109,27 @@ test("PostgreSQL migrations, ticket visibility, and assignment persistence flow"
     await attachments.onModuleInit();
     const savedReplyModule = await import("../src/tickets/saved-replies.service.js");
     const savedReplies = new savedReplyModule.SavedRepliesService(database);
+    const savedViewsModule = await import("../src/settings/saved-views.service.js");
+    const savedViews = new savedViewsModule.SavedViewsService(database);
+    const organizationView = { id: "integration-high-priority", name: "Integration high priority", color: "#5796bf", priorityKeys: ["high", "urgent"] };
+    const organizationViewsResult = await savedViews.update(administrator, { scope: "organization", savedViews: [organizationView] });
+    assert.deepEqual(organizationViewsResult.organizationSavedViews, [organizationView]);
+    const personalView = { id: "agent-follow-up", name: "My follow-up", color: "#b06ae0", priorityKeys: ["normal"] };
+    const personalViewsResult = await savedViews.update(agent, {
+      scope: "personal",
+      disabledOrganizationViewIds: [organizationView.id],
+      customViews: [personalView],
+    });
+    assert.deepEqual(personalViewsResult.savedViews, [personalView]);
+    assert.equal(personalViewsResult.isPersonalized, true);
+
+    await database.query("UPDATE users SET theme_preference = 'device', avatar_data = $1 WHERE id = $2", [
+      "data:image/png;base64,iVBORw0KGgo=",
+      agent.id,
+    ]);
+    const updatedProfile = await users.findActiveById(agent.id);
+    assert.equal(updatedProfile?.themePreference, "device");
+    assert.equal(updatedProfile?.avatarDataUrl, "data:image/png;base64,iVBORw0KGgo=");
     const sharedPublicReply = await savedReplies.createShared(administrator, {
       name: "Integration shared update",
       body: "Hi {{requester_name}}, we are reviewing ticket {{ticket_number}}: {{ticket_title}}.",
@@ -152,6 +177,7 @@ test("PostgreSQL migrations, ticket visibility, and assignment persistence flow"
     assert.ok(secondaryTeamId);
 
     const otherTeamAgent = await createAccount(database, users, "other-agent@example.test", "Other Team Agent", "agent", false);
+    assert.equal((await savedViews.list(otherTeamAgent)).customSavedViews.some((view) => view.id === personalView.id), false);
     const teamObserver = await createAccount(database, users, "observer@example.test", "Team Observer", "agent", false);
     const multiTeamAgent = await createAccount(database, users, "multi-team@example.test", "Multi Team Agent", "agent", true);
     const mixedRoleFollowerAccount = await createAccount(database, users, "mixed-follower@example.test", "Mixed Role Follower", "requester", false);
@@ -338,10 +364,20 @@ test("PostgreSQL migrations, ticket visibility, and assignment persistence flow"
     const restartedAttachments = new attachmentModule.AttachmentsService(restartedRepository);
     await restartedAttachments.onModuleInit();
     const restartedSavedReplies = new savedReplyModule.SavedRepliesService(database);
+    const restartedSavedViews = new savedViewsModule.SavedViewsService(database);
     const restartedOwnerReplies = await restartedSavedReplies.list(agent);
     const restartedOtherReplies = await restartedSavedReplies.list(otherTeamAgent);
     assert.ok(restartedOwnerReplies.replies.some((reply) => reply.id === personalReply.reply.id && reply.scope === "personal"));
     assert.equal(restartedOtherReplies.replies.some((reply) => reply.id === personalReply.reply.id), false);
+    const restartedOwnerViews = await restartedSavedViews.list(agent);
+    const restartedOtherViews = await restartedSavedViews.list(otherTeamAgent);
+    assert.deepEqual(restartedOwnerViews.organizationSavedViews, [organizationView]);
+    assert.deepEqual(restartedOwnerViews.savedViews, [personalView]);
+    assert.equal(restartedOwnerViews.isPersonalized, true);
+    assert.equal(restartedOtherViews.customSavedViews.some((view) => view.id === personalView.id), false);
+    const restartedAgentProfile = await new userModule.UserRepository(database).findActiveById(agent.id);
+    assert.equal(restartedAgentProfile?.themePreference, "device");
+    assert.equal(restartedAgentProfile?.avatarDataUrl, "data:image/png;base64,iVBORw0KGgo=");
 
     assert.equal((await restartedTickets.list(requester, "requester")).some((ticket) => ticket.id === createdTicket.id), true);
     assert.equal((await restartedTickets.list(unrelatedRequester, "requester")).some((ticket) => ticket.id === createdTicket.id), false);

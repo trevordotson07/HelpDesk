@@ -25,10 +25,20 @@ export function parseOrganizationTheme(value: unknown): "light" | "dark" {
 
 function parseLogoUrl(value: unknown): string | null {
   if (value === null || value === undefined || value === "") return null;
-  if (typeof value !== "string" || value.trim().length > 500) {
+  if (typeof value !== "string") {
     throw new BadRequestException("Logo location must be a URL or a root-relative path of 500 characters or fewer.");
   }
   const candidate = value.trim();
+  if (/^data:image\/(?:webp|png|jpeg);base64,[a-z0-9+/]+=*$/i.test(candidate)) {
+    const payload = candidate.slice(candidate.indexOf(",") + 1);
+    if (candidate.length > 90_000 || Buffer.from(payload, "base64").byteLength > 65 * 1024) {
+      throw new BadRequestException("Uploaded logo images must be 65 KiB or smaller after compression.");
+    }
+    return candidate;
+  }
+  if (candidate.length > 500) {
+    throw new BadRequestException("Logo location must be a URL or a root-relative path of 500 characters or fewer.");
+  }
   if (candidate.startsWith("/") && !candidate.startsWith("//")) return candidate;
 
   let parsed: URL;

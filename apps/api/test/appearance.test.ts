@@ -33,6 +33,15 @@ test("organization branding validation accepts a local logo and normalizes accen
   assert.throws(() => parseOrganizationBranding({ ...brandingInput, defaultTheme: "system" }), /theme default/i);
 });
 
+test("organization branding accepts compressed image data URLs within the upload limit", () => {
+  const compressedLogo = `data:image/png;base64,${Buffer.alloc(60 * 1024, 1).toString("base64")}`;
+  assert.ok(compressedLogo.length > 500);
+  assert.equal(parseOrganizationBranding({ ...brandingInput, logoUrl: compressedLogo }).logoUrl, compressedLogo);
+
+  const oversizedLogo = `data:image/webp;base64,${Buffer.alloc(66 * 1024, 1).toString("base64")}`;
+  assert.throws(() => parseOrganizationBranding({ ...brandingInput, logoUrl: oversizedLogo }), /65 KiB or smaller/i);
+});
+
 test("branding update writes existing organization columns and preserves unrelated settings", async () => {
   const queries: { sql: string; values: unknown[] }[] = [];
   const database = {
@@ -57,15 +66,17 @@ test("only organization admins can update public branding", async () => {
   assert.equal(queryCount, 0);
 });
 
-test("users can store their own theme preference as organization default, light, or dark", async () => {
+test("users can store their own theme preference as organization default, device, light, or dark", async () => {
   const saved: unknown[] = [];
   const auth = {
     updateThemePreference: async (userId: string, preference: string) => { saved.push(userId, preference); },
   };
   const controller = new AuthController(auth as never, {} as never);
   const response = await controller.updateThemePreference({ ...admin, roles: ["requester"] }, { themePreference: "light" });
+  const deviceResponse = await controller.updateThemePreference({ ...admin, roles: ["requester"] }, { themePreference: "device" });
 
   assert.deepEqual(response, { themePreference: "light" });
-  assert.deepEqual(saved, ["admin-id", "light"]);
+  assert.deepEqual(deviceResponse, { themePreference: "device" });
+  assert.deepEqual(saved, ["admin-id", "light", "admin-id", "device"]);
   await assert.rejects(controller.updateThemePreference(admin, { themePreference: "system" }));
 });

@@ -172,9 +172,12 @@ function AttachmentLinks({ attachments, ticketId, workspace }: {
   if (attachments.length === 0) return null;
   return <ul className="ticket-attachments">
     {attachments.map((attachment) => <li key={attachment.id}>
-      {ticketId ? <a href={"/api/tickets/" + encodeURIComponent(ticketId) + "/attachments/" + encodeURIComponent(attachment.id) + "?workspace=" + workspace.toLowerCase()} download={attachment.originalName}>
-        <Paperclip size={13} /><span>{attachment.originalName}</span><small>{formatFileSize(attachment.sizeBytes)}</small>
-      </a> : <span className="ticket-attachment-local"><Paperclip size={13} /><span>{attachment.originalName}</span><small>{formatFileSize(attachment.sizeBytes)}</small></span>}
+      {ticketId ? <div className="ticket-attachment-item">
+        <a href={"/api/tickets/" + encodeURIComponent(ticketId) + "/attachments/" + encodeURIComponent(attachment.id) + "?workspace=" + workspace.toLowerCase()} download={attachment.originalName}>
+          <Paperclip size={13} /><span>{attachment.originalName}</span><small>{formatFileSize(attachment.sizeBytes)}</small>
+        </a>
+        {["application/pdf", "image/gif", "image/jpeg", "image/png", "image/webp", "text/plain"].includes(attachment.contentType) && <a className="ticket-attachment-preview" target="_blank" rel="noreferrer" href={"/api/tickets/" + encodeURIComponent(ticketId) + "/attachments/" + encodeURIComponent(attachment.id) + "?workspace=" + workspace.toLowerCase() + "&preview=true"} aria-label={`Preview ${attachment.originalName}`}>Preview</a>}
+      </div> : <span className="ticket-attachment-local"><Paperclip size={13} /><span>{attachment.originalName}</span><small>{formatFileSize(attachment.sizeBytes)}</small></span>}
     </li>)}
   </ul>;
 }
