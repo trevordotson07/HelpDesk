@@ -65,6 +65,7 @@ async function main() {
       ".dockerignore",
       ".env.production.example",
       "LICENSE",
+      "SECURITY.md",
       "THIRD_PARTY_NOTICES.md",
       "compose.yaml",
       "package.json",
@@ -79,6 +80,7 @@ async function main() {
     }
     for (const item of apiFiles) await copyRequired(path.join("apps", "api", item), stagingRoot);
     for (const item of webFiles) await copyRequired(path.join("apps", "web", item), stagingRoot);
+    await copyRequired(path.join("docs", "SETUP.md"), stagingRoot);
     await copyRequired(path.join("docs", "NGINX_PROXY_MANAGER.md"), stagingRoot);
     await copyRequired(path.join("docs", "BACKUP_RESTORE.md"), stagingRoot);
     await copyFile(
@@ -97,6 +99,7 @@ async function main() {
         "## First run",
         "",
         "Start with START-HERE.txt. The setup app checks for a compatible container runtime, creates the local server configuration, starts HelpDesk, and displays the one-time token needed to create the first administrator. Keep the generated .env file and that token private.",
+        "For the full platform-by-platform installation guide, see docs/SETUP.md.",
         "See THIRD_PARTY_NOTICES.md and INTER-LICENSE.txt for third-party runtime notices.",
         "",
         "Docker Desktop is optional. Internet exposure is optional and is not configured automatically. If you choose to publish the app, read docs/NGINX_PROXY_MANAGER.md.",

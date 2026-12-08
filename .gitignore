@@ -12,3 +12,6 @@ node_modules/
 # Local-only design references superseded by the active Untitled UI direction.
 /Snow-UI-System-Reference-Guide.md
 /Snow-UI-System-Reference-Pack.zip
+
+# Keep the private, user-centered product timeline out of the public repository.
+/BUILD_PLAN.md
