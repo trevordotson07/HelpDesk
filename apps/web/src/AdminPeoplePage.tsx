@@ -201,7 +201,7 @@ export function AdminPeoplePage() {
       {error && <div className="settings-alert settings-alert-error" role="alert"><AlertCircle size={14} />{error}</div>}
       <div className="people-create-grid">
         <label className="form-field"><span>Full name <b>*</b></span><input autoFocus required maxLength={100} autoComplete="name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="e.g. Jordan Lee" /></label>
-        <label className="form-field"><span>Work email <b>*</b></span><input required maxLength={254} type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="jordan@organization.com" /></label>
+        <label className="form-field"><span>Work email <b>*</b></span><input required maxLength={254} type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="jordan@example.com" /></label>
       </div>
       <fieldset className="people-role-fieldset"><legend>Workspace roles</legend><p>People can have more than one role. Team access follows each role’s permissions.</p>
         <div className="people-role-options">{(data?.roleOptions ?? []).filter((role) => role.assignable).map((role) => <label className="people-role-option" key={role.key}><input type="checkbox" checked={newRoles.includes(role.key)} onChange={() => toggleRole(role.key)} /><span><strong>{role.name}</strong><small>{role.description || roleDescription(role.key)}</small></span></label>)}</div>
