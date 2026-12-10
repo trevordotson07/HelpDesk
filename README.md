@@ -48,6 +48,7 @@ HelpDesk can stay on a private local network; users do not need a public domain.
 ## Documentation
 
 - [Detailed setup guide](docs/SETUP.md)
+- [Changelog](CHANGELOG.md)
 - [Configure Google, Microsoft, and Apple sign-in](docs/EXTERNAL_SIGN_IN.md)
 - [Connect LDAP or Active Directory](docs/DIRECTORY_SYNC.md)
 - [Configure inbound email](docs/INBOUND_EMAIL.md)
