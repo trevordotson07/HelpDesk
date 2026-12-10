@@ -14,6 +14,7 @@ export interface SmtpConfiguration {
   username?: string;
   password?: string;
   from: string;
+  replyTo?: string;
 }
 
 export function readSmtpConfiguration(environment: NodeJS.ProcessEnv = process.env): SmtpConfiguration | null {
@@ -31,6 +32,10 @@ export function readSmtpConfiguration(environment: NodeJS.ProcessEnv = process.e
     : parseBoolean(secureValue, "SMTP_SECURE");
   const username = environment.SMTP_USERNAME?.trim();
   const password = environment.SMTP_PASSWORD;
+  const replyTo = environment.SMTP_REPLY_TO?.trim();
+  if (replyTo && (replyTo.length > 320 || !/^[^\s<>@,]+@[^\s<>@,]+$/.test(replyTo))) {
+    throw new Error("SMTP_REPLY_TO must be a single email address.");
+  }
   if ((username && !password) || (!username && password)) {
     throw new Error("Set both SMTP_USERNAME and SMTP_PASSWORD, or leave both empty.");
   }
@@ -41,6 +46,7 @@ export function readSmtpConfiguration(environment: NodeJS.ProcessEnv = process.e
     secure,
     ...(username ? { username, password } : {}),
     from: environment.SMTP_FROM?.trim() || "HelpDesk <no-reply@localhost>",
+    ...(replyTo ? { replyTo } : {}),
   };
 }
 
@@ -48,10 +54,12 @@ export function readSmtpConfiguration(environment: NodeJS.ProcessEnv = process.e
 export class MailerService implements OnModuleDestroy {
   private readonly transport: Transporter | null;
   private readonly from: string;
+  private readonly replyTo?: string;
 
   constructor() {
     const configuration = readSmtpConfiguration();
     this.from = configuration?.from ?? "HelpDesk <no-reply@localhost>";
+    this.replyTo = configuration?.replyTo;
     this.transport = configuration
       ? nodemailer.createTransport({
           host: configuration.host,
@@ -73,7 +81,7 @@ export class MailerService implements OnModuleDestroy {
 
   async send(message: OutgoingEmail): Promise<void> {
     if (!this.transport) return;
-    await this.transport.sendMail({ from: this.from, ...message });
+    await this.transport.sendMail({ from: this.from, ...(this.replyTo ? { replyTo: this.replyTo } : {}), ...message });
   }
 
   onModuleDestroy(): void {

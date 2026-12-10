@@ -139,6 +139,80 @@ export class TicketsRepository {
     return result.rows.map((row) => this.toView(row));
   }
 
+  async searchForWorkspace(user: AuthUser, workspace: WorkspaceRole, query: string): Promise<TicketView[]> {
+    const tokens = query.match(/[\p{L}\p{N}]+/gu) ?? [];
+    const fullTextQuery = tokens.map((token) => `${token}:*`).join(" & ");
+    const ticketNumberPrefix = query.match(/^(?:HD-)?(\d+)$/i)?.[1]?.replace(/^0+(?=\d)/, "") ?? null;
+    const escapedSearchPrefix = query.replace(/[\\%_]/g, (character) => `\\${character}`) + "%";
+    const result = await this.database.query<TicketRow>(`
+      SELECT
+        t.id,
+        t.ticket_number::text,
+        t.title,
+        t.description,
+        t.requester_id,
+        requester.display_name AS requester_name,
+        category.key AS category_key,
+        category.name AS category_name,
+        priority.key AS priority_key,
+        priority.name AS priority_name,
+        status.key AS status_key,
+        status.name AS status_name,
+        status.state_group AS status_group,
+        team.key AS team_key,
+        team.id AS team_id,
+        team.name AS team_name,
+        t.primary_assignee_id AS assignee_id,
+        assignee.display_name AS assignee_name,
+        t.primary_assignee_id = $1 AS is_primary_assignee,
+        EXISTS (SELECT 1 FROM ticket_followers tf WHERE tf.ticket_id = t.id AND tf.user_id = $1) AS is_following,
+        EXISTS (SELECT 1 FROM ticket_co_assignees ca WHERE ca.ticket_id = t.id AND ca.user_id = $1) AS is_co_assignee,
+        t.custom_fields,
+        t.created_at,
+        t.updated_at
+      FROM tickets t
+      JOIN users requester ON requester.id = t.requester_id
+      JOIN ticket_categories category ON category.id = t.category_id
+      JOIN ticket_priorities priority ON priority.id = t.priority_id
+      JOIN ticket_statuses status ON status.id = t.status_id
+      JOIN teams team ON team.id = t.routed_team_id
+      LEFT JOIN users assignee ON assignee.id = t.primary_assignee_id
+      WHERE (
+        $3::text = 'admin'
+        OR (
+          $3::text = 'agent'
+          AND (
+            t.routed_team_id = ANY($2::uuid[])
+            OR t.primary_assignee_id = $1
+            OR EXISTS (SELECT 1 FROM ticket_co_assignees ca WHERE ca.ticket_id = t.id AND ca.user_id = $1)
+          )
+        )
+        OR (
+          $3::text = 'requester'
+          AND (
+            t.requester_id = $1
+            OR EXISTS (SELECT 1 FROM ticket_followers tf WHERE tf.ticket_id = t.id AND tf.user_id = $1)
+          )
+        )
+      )
+        AND (
+          ($5::text IS NOT NULL AND t.ticket_number::text LIKE $5 || '%')
+          OR ($4::text <> '' AND t.search_document @@ to_tsquery('simple', $4))
+          OR lower(requester.display_name) LIKE lower($6) ESCAPE E'\\\\'
+          OR lower(requester.email) LIKE lower($6) ESCAPE E'\\\\'
+          OR lower(category.name) LIKE lower($6) ESCAPE E'\\\\'
+          OR lower(priority.name) LIKE lower($6) ESCAPE E'\\\\'
+          OR lower(status.name) LIKE lower($6) ESCAPE E'\\\\'
+          OR lower(team.name) LIKE lower($6) ESCAPE E'\\\\'
+          OR lower(COALESCE(assignee.display_name, '')) LIKE lower($6) ESCAPE E'\\\\'
+        )
+      ORDER BY t.updated_at DESC, t.ticket_number DESC
+      LIMIT 8
+    `, [user.id, user.teamIds, workspace, fullTextQuery, ticketNumberPrefix, escapedSearchPrefix]);
+
+    return result.rows.map((row) => this.toView(row));
+  }
+
   async getForWorkspace(user: AuthUser, workspace: WorkspaceRole, ticketId: string): Promise<TicketDetail> {
     const result = await this.database.query<TicketRow>(`
       SELECT
@@ -402,6 +476,35 @@ export class TicketsRepository {
     return this.getForWorkspace(user, input.workspace, ticketId);
   }
 
+  async updatePriority(user: AuthUser, workspace: WorkspaceRole, ticketId: string, priorityKey: string): Promise<TicketDetail> {
+    await this.database.transaction(async (client) => {
+      const currentResult = await client.query<{ priority_key: string }>(`
+        SELECT priority.key AS priority_key
+        FROM tickets t
+        JOIN ticket_priorities priority ON priority.id=t.priority_id
+        JOIN ticket_statuses status ON status.id=t.status_id
+        WHERE t.id=$1 AND status.state_group NOT IN ('resolved','closed','cancelled')
+          AND ($4::text='admin' OR ($4::text='agent' AND (
+            t.routed_team_id=ANY($3::uuid[]) OR t.primary_assignee_id=$2
+            OR EXISTS(SELECT 1 FROM ticket_co_assignees ca WHERE ca.ticket_id=t.id AND ca.user_id=$2)
+          )))
+        FOR UPDATE OF t
+      `, [ticketId, user.id, user.teamIds, workspace]);
+      const current = currentResult.rows[0];
+      if (!current) throw new NotFoundException("That ticket is unavailable or must be reopened first.");
+      const target = await client.query<{ id: string; key: string }>("SELECT id,key FROM ticket_priorities WHERE key=$1 AND is_active=true", [priorityKey]);
+      const priority = target.rows[0];
+      if (!priority) throw new BadRequestException("That ticket priority is unavailable.");
+      if (current.priority_key === priority.key) return;
+      await client.query("UPDATE tickets SET priority_id=$2,updated_at=now() WHERE id=$1", [ticketId, priority.id]);
+      await client.query(`
+        INSERT INTO ticket_activity(ticket_id,actor_id,event_key,details,visible_to_requester)
+        VALUES($1,$2,'ticket_details_changed',$3::jsonb,false)
+      `, [ticketId, user.id, JSON.stringify({ changes: { priority: { from: current.priority_key, to: priority.key } } })]);
+    });
+    return this.getForWorkspace(user, workspace, ticketId);
+  }
+
   async updateStatus(user: AuthUser, input: UpdateTicketStatusInput, ticketId: string): Promise<TicketDetail> {
     await this.database.transaction(async (client) => {
       const accessible = await client.query<{ id: string; status_key: string; state_group: string }>(`
@@ -431,6 +534,12 @@ export class TicketsRepository {
       const target = targetResult.rows[0];
       if (!target) throw new BadRequestException("That ticket status is unavailable.");
       if (target.key === current.status_key) return;
+      if (target.state_group === "resolved" || target.state_group === "cancelled") {
+        const equipment = await client.query<{ status: string }>("SELECT status FROM equipment_requests WHERE ticket_id=$1", [ticketId]);
+        if (equipment.rows[0] && !["declined", "confirmed"].includes(equipment.rows[0].status)) {
+          throw new BadRequestException("Complete the linked equipment request before resolving or cancelling this ticket.");
+        }
+      }
 
       await client.query(`
         UPDATE tickets
@@ -1077,6 +1186,8 @@ export class TicketsRepository {
       `, [ticketId, user.id, user.teamIds, workspace]);
       const ticket = accessible.rows[0];
       if (!ticket) throw new NotFoundException("That ticket is unavailable.");
+      const equipment = await client.query<{ id: string }>("SELECT id FROM equipment_requests WHERE ticket_id=$1", [ticketId]);
+      if (equipment.rows[0]) throw new BadRequestException("Submit a new equipment request instead of reopening this completed request.");
 
       const canRequesterReopen = workspace === "requester"
         && (ticket.state_group === "resolved" || ticket.state_group === "cancelled")

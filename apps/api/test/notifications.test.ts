@@ -29,6 +29,16 @@ test("SMTP configuration supports common TLS ports and optional authentication",
   assert.deepEqual(readSmtpConfiguration({}), null);
   assert.throws(() => readSmtpConfiguration({ SMTP_HOST: "mail.example.test", SMTP_PORT: "70000" }));
   assert.throws(() => readSmtpConfiguration({ SMTP_HOST: "mail.example.test", SMTP_USERNAME: "helpdesk" }));
+  assert.equal(readSmtpConfiguration({ SMTP_HOST: "mail.example.test", SMTP_REPLY_TO: " support@example.test " })?.replyTo,"support@example.test");
+  assert.throws(() => readSmtpConfiguration({ SMTP_HOST: "mail.example.test", SMTP_REPLY_TO: "support@example.test\r\nBcc:other@example.test" }));
+});
+
+test("mailer includes the configured reply address in outgoing messages",async()=>{
+  const mailer=new MailerService();
+  let sent:unknown;
+  Object.assign(mailer,{replyTo:'support@example.test',transport:{sendMail:async(message:unknown)=>{sent=message;}}});
+  await mailer.send({to:'user@example.test',subject:'Update',text:'Details'});
+  assert.equal((sent as {replyTo:string}).replyTo,'support@example.test');
 });
 
 test("ticket creation emails the requester and agents on the routed team individually", async () => {
@@ -36,6 +46,7 @@ test("ticket creation emails the requester and agents on the routed team individ
   const queries: Array<{ sql: string; values: unknown[] }> = [];
   const service = makeNotifications({
     query: async (sql: string, values: unknown[] = []) => {
+      if (sql.includes("email_notifications=false")) return { rows: [] };
       queries.push({ sql, values });
       return { rows: [{ email: "agent@example.test" }, { email: "agent@example.test" }] };
     },
@@ -280,7 +291,7 @@ function makeNotifications(
     send: async (email: OutgoingEmail) => { sent.push(email); },
   } as unknown as MailerService;
   const settings = { get: async () => organizationSettings ?? defaultOrganizationSettings() } as unknown as OrganizationSettingsService;
-  return new TicketNotificationsService(database as unknown as DatabaseService, mailer, settings);
+  return new TicketNotificationsService({ ...database, afterCommit: async (effect: () => Promise<void>) => effect() } as unknown as DatabaseService, mailer, settings);
 }
 
 function defaultOrganizationSettings() {

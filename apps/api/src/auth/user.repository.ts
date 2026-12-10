@@ -116,6 +116,18 @@ export class UserRepository {
     });
   }
 
+  async setPasswordIfMissingAndInvalidateSessions(id: string, passwordHash: string): Promise<boolean> {
+    return this.database.transaction(async (client) => {
+      const updated = await client.query(`
+        UPDATE users SET password_hash = $2, must_change_password = false, updated_at = now()
+        WHERE id = $1 AND is_active = true AND password_hash IS NULL
+      `, [id, passwordHash]);
+      if (updated.rowCount !== 1) return false;
+      await client.query("DELETE FROM user_sessions WHERE user_id = $1", [id]);
+      return true;
+    });
+  }
+
   private toUser(row: UserRow): AuthUser {
     return {
       id: row.id,

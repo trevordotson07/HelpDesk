@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Patch, Post, Req, Res, UnauthorizedException } from "@nestjs/common";
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, Param, Patch, Post, Req, Res, UnauthorizedException } from "@nestjs/common";
 import {
   CurrentUser,
   Public,
@@ -15,6 +15,7 @@ import { PasswordResetService, parseCompletePasswordReset, parseRequestPasswordR
 import { MfaPolicyService } from "./mfa-policy.service.js";
 import { assertStrongPassword } from "./password-policy.js";
 import { UserRepository } from "./user.repository.js";
+import { ExternalIdentitiesService } from "./external-identities.service.js";
 
 export interface AuthEntryResponse {
   user?: AuthUser;
@@ -70,6 +71,7 @@ export class AuthController {
     private readonly mfaPolicy: MfaPolicyService,
     private readonly sessions: SessionService,
     private readonly users: UserRepository,
+    private readonly externalIdentities: ExternalIdentitiesService,
   ) {}
 
   @Public()
@@ -150,6 +152,25 @@ export class AuthController {
   @HttpCode(200)
   async updateProfile(@CurrentUser() user: AuthUser, @Body() body: unknown) {
     return { user: await this.auth.updateProfile(user.id, validateProfileInput(body)) };
+  }
+
+  @Get("account-methods")
+  getAccountMethods(@CurrentUser() user: AuthUser) {
+    return this.externalIdentities.listMethods(user.id);
+  }
+
+  @Delete("account-methods/:provider")
+  @HttpCode(200)
+  async disconnectProvider(@CurrentUser() user: AuthUser, @Param("provider") provider: string) {
+    await this.externalIdentities.removeProvider(user.id, provider);
+    return this.externalIdentities.listMethods(user.id);
+  }
+
+  @Post("set-password")
+  @HttpCode(200)
+  async setPassword(@CurrentUser() user: AuthUser, @Body() body: unknown): Promise<AuthEntryResponse> {
+    const password = parseNewPassword(body);
+    return this.completeSignIn(await this.auth.setPassword(user.id, password));
   }
 
   @Post("remember-account")
@@ -312,6 +333,16 @@ function parseChangePassword(body: unknown): { email: string; currentPassword: s
   }
   assertStrongPassword(newPassword, "new password");
   return { email, currentPassword, newPassword };
+}
+
+function parseNewPassword(body: unknown): string {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new BadRequestException("Enter a password.");
+  }
+  const password = (body as Record<string, unknown>).password;
+  if (typeof password !== "string") throw new BadRequestException("Enter a password.");
+  assertStrongPassword(password);
+  return password;
 }
 
 @Public()

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -9,6 +10,7 @@ const MIGRATION_LOCK_ID = 831_204_771;
 @Injectable()
 export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   private readonly pool: Pool | null;
+  private readonly transactionContext = new AsyncLocalStorage<{ client: PoolClient; failed: boolean; afterCommit: Array<() => Promise<void>>; afterRollback: Array<() => Promise<void>> }>();
 
   constructor() {
     const connectionString = process.env.DATABASE_URL;
@@ -35,24 +37,45 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
 
   async query<T extends QueryResultRow = QueryResultRow>(sql: string, values: unknown[] = []): Promise<QueryResult<T>> {
     if (!this.pool) throw new ServiceUnavailableException("Database is not configured.");
-    return this.pool.query<T>(sql, values as never[]);
+    return (this.transactionContext.getStore()?.client ?? this.pool).query<T>(sql, values as never[]);
   }
 
   async transaction<T>(operation: (client: PoolClient) => Promise<T>): Promise<T> {
+    const active = this.transactionContext.getStore();
+    if (active) {
+      try { return await operation(active.client); }
+      catch (error) { active.failed = true; throw error; }
+    }
     if (!this.pool) throw new ServiceUnavailableException("Database is not configured.");
     const client = await this.pool.connect();
 
+    const context = { client, failed: false, afterCommit: [] as Array<() => Promise<void>>, afterRollback: [] as Array<() => Promise<void>> };
+    let result: T;
     try {
       await client.query("BEGIN");
-      const result = await operation(client);
+      result = await this.transactionContext.run(context, () => operation(client));
+      if (context.failed) throw new Error('A nested operation failed; transaction rolled back.');
       await client.query("COMMIT");
-      return result;
+
     } catch (error) {
       await client.query("ROLLBACK");
+      for (const effect of context.afterRollback) await effect().catch(() => undefined);
       throw error;
     } finally {
       client.release();
     }
+    for (const effect of context.afterCommit) await effect().catch(error => console.error("Post-commit notification failed", error instanceof Error ? error.message : "Unknown error"));
+    return result;
+  }
+
+  async afterRollback(effect: () => Promise<void>): Promise<void> {
+    this.transactionContext.getStore()?.afterRollback.push(effect);
+  }
+
+  async afterCommit(effect: () => Promise<void>): Promise<void> {
+    const context = this.transactionContext.getStore();
+    if (context) { context.afterCommit.push(effect); return; }
+    await effect();
   }
 
   async isReady(): Promise<boolean> {

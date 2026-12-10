@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, ArrowRightLeft, Check, Clock3, LockKeyhole, MessageSquareText, Paperclip, Pencil, RotateCcw, Send, Star, UserRoundPlus, Users, X } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
+import { ArrowLeft, ArrowRightLeft, Check, Clock3, Eye, LockKeyhole, MessageSquareText, Paperclip, Pencil, RotateCcw, Send, Star, UserRoundPlus, Users, X } from "lucide-react";
 import { FormFieldInputs } from "./FormFieldInputs.js";
 import { labelForTicketField, ticketFieldValuesToPayload, visibleTicketFieldValues, visibleTicketFormFields, type TicketFormCategory } from "./ticket-forms.js";
 
@@ -138,6 +138,7 @@ function statusNameFromKey(value: unknown): string {
 }
 
 function activityTitle(event: TicketActivity): string {
+  if (event.eventKey === "equipment_status_changed") return `Equipment ${String(event.details.to ?? "updated")}`;
   if (event.eventKey === "ticket_created") return "Ticket created";
   if (event.eventKey === "ticket_claimed") return "Ticket claimed";
   if (event.eventKey === "ticket_assignment_changed") return "Assignment updated";
@@ -164,10 +165,11 @@ function activityTitle(event: TicketActivity): string {
   return "Ticket updated";
 }
 
-function AttachmentLinks({ attachments, ticketId, workspace }: {
+function AttachmentLinks({ attachments, ticketId, workspace, onPreview }: {
   attachments: TicketAttachment[];
   ticketId?: string;
   workspace: Workspace;
+  onPreview: (attachment: TicketAttachment, trigger: HTMLButtonElement) => void;
 }) {
   if (attachments.length === 0) return null;
   return <ul className="ticket-attachments">
@@ -176,10 +178,68 @@ function AttachmentLinks({ attachments, ticketId, workspace }: {
         <a href={"/api/tickets/" + encodeURIComponent(ticketId) + "/attachments/" + encodeURIComponent(attachment.id) + "?workspace=" + workspace.toLowerCase()} download={attachment.originalName}>
           <Paperclip size={13} /><span>{attachment.originalName}</span><small>{formatFileSize(attachment.sizeBytes)}</small>
         </a>
-        {["application/pdf", "image/gif", "image/jpeg", "image/png", "image/webp", "text/plain"].includes(attachment.contentType) && <a className="ticket-attachment-preview" target="_blank" rel="noreferrer" href={"/api/tickets/" + encodeURIComponent(ticketId) + "/attachments/" + encodeURIComponent(attachment.id) + "?workspace=" + workspace.toLowerCase() + "&preview=true"} aria-label={`Preview ${attachment.originalName}`}>Preview</a>}
+        {["application/pdf", "image/gif", "image/jpeg", "image/png", "image/webp", "text/plain"].includes(attachment.contentType) && <button type="button" className="ticket-attachment-preview" onClick={(event) => onPreview(attachment, event.currentTarget)} aria-label={`Preview ${attachment.originalName}`}><Eye size={13} />Preview</button>}
       </div> : <span className="ticket-attachment-local"><Paperclip size={13} /><span>{attachment.originalName}</span><small>{formatFileSize(attachment.sizeBytes)}</small></span>}
     </li>)}
   </ul>;
+}
+
+function AttachmentPreview({ attachment, ticketId, workspace, onClose, returnFocusRef }: {
+  attachment: TicketAttachment;
+  ticketId: string;
+  workspace: Workspace;
+  onClose: () => void;
+  returnFocusRef: RefObject<HTMLButtonElement | null>;
+}) {
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const url = `/api/tickets/${encodeURIComponent(ticketId)}/attachments/${encodeURIComponent(attachment.id)}?workspace=${workspace.toLowerCase()}&preview=true`;
+  useEffect(() => {
+    closeButton.current?.focus();
+    const inerted: HTMLElement[] = [];
+    let current = dialog.current;
+    while (current?.parentElement && current.parentElement !== document.body) {
+      for (const sibling of Array.from(current.parentElement.children)) {
+        if (sibling !== current && sibling instanceof HTMLElement && !sibling.inert) {
+          sibling.inert = true;
+          inerted.push(sibling);
+        }
+      }
+      current = current.parentElement;
+    }
+    const containFocus = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { onCloseRef.current(); return; }
+      if (event.key !== "Tab") return;
+      const focusable = [...(dialog.current?.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], iframe, [tabindex]:not([tabindex="-1"])') ?? [])];
+      if (!focusable.length) { event.preventDefault(); closeButton.current?.focus(); return; }
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      if (event.shiftKey && (document.activeElement === first || !dialog.current?.contains(document.activeElement))) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !dialog.current?.contains(document.activeElement))) {
+        event.preventDefault(); first.focus();
+      }
+    };
+    document.addEventListener("keydown", containFocus);
+    return () => {
+      document.removeEventListener("keydown", containFocus);
+      inerted.forEach((element) => { element.inert = false; });
+      returnFocusRef.current?.focus();
+    };
+  }, [attachment.id, returnFocusRef]);
+  return <div className="modal-backdrop attachment-preview-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <section ref={dialog} className="request-modal attachment-preview-modal" role="dialog" aria-modal="true" aria-labelledby="attachment-preview-title">
+      <header className="modal-header"><div><span className="modal-kicker">ATTACHMENT PREVIEW</span><h2 id="attachment-preview-title">{attachment.originalName}</h2><p>{formatFileSize(attachment.sizeBytes)} · {attachment.contentType}</p></div><button ref={closeButton} type="button" className="icon-button modal-close" onClick={onClose} aria-label="Close attachment preview"><X size={18} /></button></header>
+      <div className="attachment-preview-content">
+        {attachment.contentType.startsWith("image/")
+          ? <img src={url} alt={attachment.originalName} />
+          : <iframe title={`Preview of ${attachment.originalName}`} src={url} />}
+      </div>
+      <footer className="attachment-preview-footer"><span>Preview is available for images, PDF, and plain text files.</span><a className="secondary-button" href={`/api/tickets/${encodeURIComponent(ticketId)}/attachments/${encodeURIComponent(attachment.id)}?workspace=${workspace.toLowerCase()}`} download={attachment.originalName}>Download file</a></footer>
+    </section>
+  </div>;
 }
 
 export function TicketDetail({
@@ -209,6 +269,12 @@ export function TicketDetail({
 }) {
   const [comments, setComments] = useState<TicketComment[]>([]);
   const [attachments, setAttachments] = useState<TicketAttachment[]>([]);
+  const [previewAttachment, setPreviewAttachment] = useState<TicketAttachment | null>(null);
+  const previewTrigger = useRef<HTMLButtonElement | null>(null);
+  function openAttachmentPreview(attachment: TicketAttachment, trigger: HTMLButtonElement) {
+    previewTrigger.current = trigger;
+    setPreviewAttachment(attachment);
+  }
   const [activity, setActivity] = useState<TicketActivity[]>([]);
   const [satisfactionEnabled, setSatisfactionEnabled] = useState(false);
   const [feedbackSubmitted, setFeedbackSubmitted] = useState(false);
@@ -1084,7 +1150,7 @@ export function TicketDetail({
               <div className="conversation-message-header"><strong>{ticket.requester}</strong><span>Request details · {formatDate(ticket.createdAt)}</span></div>
               <p>{ticket.description || "No additional details were included."}</p>
               {customFields.length > 0 && <dl className="equipment-summary">{customFields.map((field) => <div key={field.label}><dt>{field.label}</dt><dd>{field.value}</dd></div>)}</dl>}
-              <AttachmentLinks attachments={attachments.filter((attachment) => attachment.commentId === null)} ticketId={ticket.apiId} workspace={workspace} />
+              <AttachmentLinks attachments={attachments.filter((attachment) => attachment.commentId === null)} ticketId={ticket.apiId} workspace={workspace} onPreview={openAttachmentPreview} />
               {!ticket.apiId && ticket.attachmentName && <div className="ticket-attachment-local"><Paperclip size={13} /><span>{ticket.attachmentName}</span></div>}
             </div>
           </article>
@@ -1099,7 +1165,7 @@ export function TicketDetail({
                   <span>{comment.isInternal ? <><LockKeyhole size={11} /> Internal note</> : "Reply"} · {commentDate(comment.createdAt)}</span>
                 </div>
                 <p>{comment.body}</p>
-                <AttachmentLinks attachments={attachments.filter((attachment) => attachment.commentId === comment.id)} ticketId={ticket.apiId} workspace={workspace} />
+                <AttachmentLinks attachments={attachments.filter((attachment) => attachment.commentId === comment.id)} ticketId={ticket.apiId} workspace={workspace} onPreview={openAttachmentPreview} />
               </div>
             </article>
           ))}
@@ -1215,6 +1281,8 @@ export function TicketDetail({
           <div className="form-footer"><span>Current team: <strong>{ticket.team}</strong></span><div><button type="button" className="quiet-button" disabled={isSavingDetails} onClick={() => setIsEditingDetails(false)}>Cancel</button><button form="edit-ticket-form" type="submit" className="primary-button" disabled={isSavingDetails}><Check size={14} />{isSavingDetails ? "Saving…" : "Save changes"}</button></div></div>
         </section>
       </div>}
+
+      {previewAttachment && ticket.apiId && <AttachmentPreview attachment={previewAttachment} ticketId={ticket.apiId} workspace={workspace} onClose={() => setPreviewAttachment(null)} returnFocusRef={previewTrigger} />}
     </div>
   );
 }

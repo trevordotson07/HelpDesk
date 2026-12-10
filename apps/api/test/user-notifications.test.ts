@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { UserNotificationsController } from '../src/tickets/user-notifications.controller.js';
+import type { DatabaseService } from '../src/database/database.service.js';
+const user={id:'user',roles:['requester'],permissions:['tickets.view_own'],teamIds:[]} as never;
+test('notification reads are scoped to current visible items and user; internal visibility flags follow permissions',async()=>{
+ const calls:Array<{sql:string;values:unknown[]}>=[];
+ const database={query:async(sql:string,values:unknown[])=>{calls.push({sql,values});return {rows:sql.startsWith('SELECT a.id')?[{id:'1'}]:[]};}} as unknown as DatabaseService;
+ const controller=new UserNotificationsController(database);
+ assert.deepEqual(await controller.read(user,{ids:['1','999']}),{read:1});
+ assert.deepEqual(calls.at(-1)?.values,['user',['1']]);
+ assert.equal(calls[0].values[1],false);assert.equal(calls[0].values[2],false);assert.equal(calls[0].values[4],true);assert.equal(calls[0].values[5],false);
+ assert.match(calls[0].sql,/visible_to_requester=true OR \$6/);
+ assert.match(calls[0].sql,/ORDER BY \(r\.read_at IS NULL\) DESC/);
+ await assert.rejects(()=>controller.update(user,{email:'yes',inApp:true}),/preferences/);
+ await assert.rejects(()=>controller.read(user,{ids:['1;DROP TABLE users']}),/notifications/);
+ await assert.rejects(()=>controller.read(user,{ids:['9999999999999999999']}),/notifications/);
+ assert.deepEqual(await controller.read(user,{ids:['1','1']}),{read:1});
+});
+test('multi-role notification visibility follows the requested workspace',async()=>{
+ const calls:unknown[][]=[];
+ const database={query:async(_sql:string,values:unknown[])=>{calls.push(values);return {rows:[]};}} as unknown as DatabaseService;
+ const controller=new UserNotificationsController(database);
+ const mixed={id:'user',roles:['admin','requester'],permissions:['tickets.view_own','tickets.view_team','tickets.view_all','tickets.internal_note'],teamIds:['team']} as never;
+ await controller.list(mixed,'requester');
+ assert.deepEqual(calls[0],['user',false,false,['team'],true,false]);
+ await controller.list(mixed,'agent');
+ assert.deepEqual(calls[1],['user',false,true,['team'],false,true]);
+ await controller.list(mixed,'admin');
+ assert.deepEqual(calls[2],['user',true,false,['team'],false,true]);
+ await assert.rejects(()=>controller.list(user,'admin'),/workspace/);
+});

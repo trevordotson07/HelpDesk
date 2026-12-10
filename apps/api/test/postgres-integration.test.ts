@@ -168,6 +168,68 @@ test("PostgreSQL migrations, ticket visibility, and assignment persistence flow"
     });
     const createdTicket = await tickets.create(requester, input);
     assert.equal(createdTicket.teamKey, "it-support");
+    setEnvironment("INBOUND_EMAIL_SECRET", "integration-secret-" + "a".repeat(32));
+    const { InboundMailController } = await import("../src/tickets/inbound-mail.controller.js");
+    const inboundAttachments = new attachmentModule.AttachmentsService(ticketsRepository, database);
+    const inbound = new InboundMailController(database, users, tickets, inboundAttachments);
+    const mail = { from: requester.email, senderVerified: true, messageId: "integration-reply", ticketNumber: `HD-${createdTicket.ticketNumber}`, text: "Reply received through the gateway.", attachments: [{ name: "reply.txt", contentType: "text/plain", base64: Buffer.from("Email attachment").toString("base64") }] };
+    const authorization = `Bearer ${process.env.INBOUND_EMAIL_SECRET}`;
+    await inbound.receive(authorization, mail);
+    assert.deepEqual(await inbound.receive(authorization, mail), { duplicate: true });
+    const mailDetail = await tickets.get(requester, "requester", createdTicket.id);
+    assert.equal(mailDetail.comments.filter((comment) => comment.body === mail.text).length, 1);
+    assert.ok(mailDetail.attachments.some((attachment) => attachment.originalName === "reply.txt"));
+    await assert.rejects(inbound.receive(authorization, { ...mail, from: unrelatedRequester.email, messageId: "unauthorized-reply" }), ForbiddenException);
+    const failingInbound = new InboundMailController(database, users, tickets, { upload: async () => { throw new Error("storage failure"); } } as unknown as InstanceType<typeof attachmentModule.AttachmentsService>);
+    await assert.rejects(failingInbound.receive(authorization, { ...mail, messageId: "retryable-reply", text: "This reply must roll back." }), /storage failure/);
+    assert.equal((await tickets.get(requester, "requester", createdTicket.id)).comments.some((comment) => comment.body === "This reply must roll back."), false);
+    await inbound.receive(authorization, { ...mail, messageId: "retryable-reply", text: "This reply must roll back." });
+    const newMail = { from: requester.email, senderVerified: true, messageId: "new-mail-with-form", subject: "Equipment from email", text: "Requesting a laptop for work.", categoryKey: "equipment_request" };
+    await assert.rejects(inbound.receive(authorization, newMail), /required/i);
+    const createdFromMail = await inbound.receive(authorization, { ...newMail, customFields: { itemName: "Laptop", quantity: 1, businessReason: "Work" } });
+    assert.ok('ticket' in createdFromMail && createdFromMail.ticket);
+    const mailTicket = createdFromMail.ticket;
+    const persistedFields = await database.query<{custom_fields:Record<string,unknown>}>("SELECT custom_fields FROM tickets WHERE id=$1",[mailTicket.id]);
+    assert.equal(persistedFields.rows[0]?.custom_fields.itemName,"Laptop");
+    assert.deepEqual(await inbound.receive(authorization, { ...newMail, customFields: { itemName: "Laptop", quantity: 1, businessReason: "Work" } }),{duplicate:true});
+    await database.query("DELETE FROM tickets WHERE id=$1",[mailTicket.id]);
+    const reportsModule = await import("../src/dashboard/dashboard.service.js");
+    const reports = new reportsModule.DashboardService(database);
+    const teamReport = await reports.getReports(agent, 'agent');
+    assert.equal(teamReport.summary.total, 1);
+    assert.equal(teamReport.summary.open, 1);
+    assert.equal(teamReport.teams.find(team => team.name === 'IT Support')?.total, 1);
+    assert.equal(teamReport.volume.reduce((total, day) => total + day.created, 0), 1);
+    await assert.rejects(reports.getReports(requester, 'requester'), ForbiddenException);
+
+    // Exercise the actual reminder delivery query against PostgreSQL, including
+    // users whose current permissions or email preferences no longer allow mail.
+    const automationModule = await import("../src/tickets/automation.service.js");
+    const delivered: string[] = [];
+    const automation = new automationModule.AutomationService(database, {
+      isConfigured: true,
+      send: async (message: { to: string }) => { delivered.push(message.to); },
+    } as never);
+    await database.query(`INSERT INTO automation_mail_outbox(recipient,subject,body,ticket_id) VALUES
+      ($1,'Reminder','Test', $3), ($2,'Reminder','Test', $3)`, [agent.email, unrelatedRequester.email, createdTicket.id]);
+    await automation.deliverMail();
+    assert.deepEqual(delivered, [agent.email]);
+    await database.query("UPDATE users SET email_notifications=false WHERE id=$1", [agent.id]);
+    await database.query("INSERT INTO automation_mail_outbox(recipient,subject,body,ticket_id) VALUES ($1,'Reminder','Test',$2)", [agent.email, createdTicket.id]);
+    await automation.deliverMail();
+    assert.deepEqual(delivered, [agent.email]);
+    await database.query("UPDATE users SET email_notifications=true WHERE id=$1", [agent.id]);
+    await database.query("DELETE FROM team_memberships WHERE user_id=$1", [agent.id]);
+    await database.query("INSERT INTO automation_mail_outbox(recipient,subject,body,ticket_id) VALUES ($1,'Reminder','Test',$2)", [agent.email, createdTicket.id]);
+    await automation.deliverMail();
+    assert.deepEqual(delivered, [agent.email]);
+    await database.query("INSERT INTO team_memberships(user_id,team_id) SELECT $1,id FROM teams WHERE is_default=true", [agent.id]);
+    const timedRule = await database.query<{id:string}>("INSERT INTO automation_rules(name,trigger_key,after_hours) VALUES ('Integration reminder','reminder',1) RETURNING id");
+    await database.query("UPDATE tickets SET created_at=now()-interval '2 hours' WHERE id=$1",[createdTicket.id]);
+    await automation.scheduled();
+    assert.equal((await database.query("SELECT 1 FROM automation_runs WHERE rule_id=$1 AND ticket_id=$2",[timedRule.rows[0]!.id,createdTicket.id])).rowCount,1);
+    await database.query("DELETE FROM automation_rules WHERE id=$1",[timedRule.rows[0]!.id]);
+    await database.query("UPDATE tickets SET created_at=now() WHERE id=$1",[createdTicket.id]);
 
     const secondaryTeam = await database.query<{ id: string }>(
       "INSERT INTO teams (key, name, description) VALUES ($1, $2, $3) RETURNING id",
@@ -205,6 +267,38 @@ test("PostgreSQL migrations, ticket visibility, and assignment persistence flow"
     assert.ok(refreshedTeamObserver);
     assert.ok(refreshedMultiTeamAgent);
     assert.equal(refreshedMultiTeamAgent.teamIds.length, 2);
+    const { EquipmentController } = await import("../src/tickets/equipment.controller.js");
+    const equipment = new EquipmentController(database, tickets, {send:async()=>{}} as never);
+    const equipmentItem = await database.query<{id:string}>("INSERT INTO equipment_catalog(name) VALUES ('Integration laptop') RETURNING id");
+    const equipmentRequest = await database.query<{id:string}>("INSERT INTO equipment_requests(requester_id,item_id,item_name,justification,status,ticket_id) VALUES ($1,$2,'Integration laptop','Work','approved',$3) RETURNING id", [requester.id,equipmentItem.rows[0]!.id,createdTicket.id]);
+    const equipmentId = equipmentRequest.rows[0]!.id;
+    await equipment.rules(administrator,equipmentItem.rows[0]!.id,{approvalRequired:true,approvalMinimum:0,approverIds:[],approvalRequesterIds:[requester.id]});
+    assert.deepEqual((await equipment.list(administrator)).catalog.find((item)=>item.id===equipmentItem.rows[0]!.id)?.approval_requester_ids,[requester.id]);
+    assert.deepEqual((await equipment.list(requester)).catalog.find((item)=>item.id===equipmentItem.rows[0]!.id)?.approval_requester_ids,[]);
+    const scopedApproval=await equipment.request(requester,{itemId:equipmentItem.rows[0]!.id,justification:'Work',customFields:{itemName:'Integration laptop',quantity:1,businessReason:'Work'}});
+    assert.equal(scopedApproval.status,'pending');
+    const noApproval=await equipment.request(unrelatedRequester,{itemId:equipmentItem.rows[0]!.id,justification:'Work',customFields:{itemName:'Integration laptop',quantity:1,businessReason:'Work'}});
+    assert.equal(noApproval.status,'approved');
+    await database.query('DELETE FROM tickets WHERE id=ANY($1::uuid[])',[[scopedApproval.ticket_id,noApproval.ticket_id]]);
+    await database.query("UPDATE equipment_catalog SET options='[\"Small\",\"Large\"]'::jsonb, approval_required=false WHERE id=$1",[equipmentItem.rows[0]!.id]);
+    const optionRequest = await equipment.request(requester,{itemId:equipmentItem.rows[0]!.id,justification:'Work',option:'Large',customFields:{itemName:'Integration laptop',quantity:1,businessReason:'Work'}});
+    await database.query("UPDATE equipment_catalog SET options='[\"Small\"]'::jsonb WHERE id=$1",[equipmentItem.rows[0]!.id]);
+    assert.equal((await database.query<{selected_option:string}>("SELECT selected_option FROM equipment_requests WHERE id=$1",[optionRequest.id])).rows[0]?.selected_option,'Large');
+    await database.query("DELETE FROM tickets WHERE id=$1",[optionRequest.ticket_id]);
+    await database.query("UPDATE equipment_requests SET status='pending',approver_ids=ARRAY[$2::uuid] WHERE id=$1",[equipmentId,unrelatedRequester.id]);
+    await database.query("INSERT INTO ticket_activity(ticket_id,actor_id,event_key,details,visible_to_requester) VALUES ($1,$2,'equipment_approval_requested',$3::jsonb,false)",[createdTicket.id,requester.id,JSON.stringify({requestId:equipmentId})]);
+    const { UserNotificationsController } = await import("../src/tickets/user-notifications.controller.js");
+    const notifications = new UserNotificationsController(database);
+    assert.equal((await notifications.list(unrelatedRequester,'requester')).notifications.some((row) => row.eventKey === 'equipment_approval_requested' && row.ticketId === createdTicket.id),true);
+    assert.equal((await notifications.list(requester,'requester')).notifications.some((row) => row.eventKey === 'equipment_approval_requested' && row.ticketId === createdTicket.id),false);
+    await database.query("UPDATE equipment_requests SET status='approved' WHERE id=$1",[equipmentId]);
+    assert.equal((await notifications.list(unrelatedRequester,'requester')).notifications.some((row) => row.eventKey === 'equipment_approval_requested' && row.ticketId === createdTicket.id),false);
+    assert.equal((await equipment.list(refreshedOtherTeamAgent)).requests.some((row) => row.id === equipmentId), false);
+    await database.query("INSERT INTO ticket_co_assignees(ticket_id,user_id) VALUES ($1,$2)",[createdTicket.id,refreshedOtherTeamAgent.id]);
+    assert.equal((await equipment.list(refreshedOtherTeamAgent)).requests.find((row) => row.id === equipmentId)?.can_fulfill, true);
+    assert.equal((await equipment.list(refreshedTeamObserver)).requests.some((row) => row.id === equipmentId), false);
+    assert.equal((await equipment.list(requester)).requests.find((row) => row.id === equipmentId)?.can_fulfill, false);
+    await database.query("DELETE FROM ticket_co_assignees WHERE ticket_id=$1 AND user_id=$2",[createdTicket.id,refreshedOtherTeamAgent.id]);
 
     const otherAgentSavedReplies = await savedReplies.list(otherTeamAgent);
     assert.ok(otherAgentSavedReplies.replies.some((reply) => reply.id === sharedPublicReply.reply.id));
@@ -220,6 +314,17 @@ test("PostgreSQL migrations, ticket visibility, and assignment persistence flow"
     assert.equal((await tickets.list(refreshedOtherTeamAgent, "agent")).some((ticket) => ticket.id === createdTicket.id), false);
     assert.equal((await tickets.list(refreshedTeamObserver, "agent")).some((ticket) => ticket.id === createdTicket.id), false);
     assert.equal((await tickets.list(refreshedMultiTeamAgent, "agent")).some((ticket) => ticket.id === createdTicket.id), true);
+    assert.equal((await tickets.search(requester, "requester", "laptop")).some((ticket) => ticket.id === createdTicket.id), true);
+    assert.equal((await tickets.search(unrelatedRequester, "requester", "laptop")).some((ticket) => ticket.id === createdTicket.id), false);
+    assert.equal((await tickets.search(agent, "agent", "replacement laptop")).some((ticket) => ticket.id === createdTicket.id), true);
+    assert.equal((await tickets.search(administrator, "admin", `HD-${createdTicket.ticketNumber}`)).some((ticket) => ticket.id === createdTicket.id), true);
+    const bulkStatus = await tickets.updateBulkStatus(agent, validationModule.parseBulkUpdateTicketStatus({
+      workspace: "agent",
+      ticketIds: [createdTicket.id, "33333333-3333-4333-8333-333333333333"],
+      statusKey: "in_progress",
+    }));
+    assert.deepEqual(bulkStatus, { updatedIds: [createdTicket.id], failedIds: ["33333333-3333-4333-8333-333333333333"] });
+    assert.equal((await tickets.get(agent, "agent", createdTicket.id)).statusKey, "in_progress");
 
     const viewOnlyInput = validationModule.parseUpdateTicketFollowers({
       workspace: "agent",
@@ -311,6 +416,11 @@ test("PostgreSQL migrations, ticket visibility, and assignment persistence flow"
       body: "Internal procurement note for integration test.",
       isInternal: true,
     }, createdTicket.id);
+    const { DashboardService } = await import("../src/dashboard/dashboard.service.js");
+    const dashboard = new DashboardService(database);
+    const limitedAgent = {...agent, permissions:['tickets.view_team']};
+    assert.equal((await dashboard.getOverview(limitedAgent,'agent')).activity.some((event) => event.eventKey === 'internal_note_added'),false);
+    assert.equal((await dashboard.getOverview(agent,'agent')).activity.some((event) => event.eventKey === 'internal_note_added'),true);
 
     const publicPath = join(attachmentRoot, "requester-upload.txt");
     const internalPath = join(attachmentRoot, "agent-private-upload.txt");
@@ -349,8 +459,21 @@ test("PostgreSQL migrations, ticket visibility, and assignment persistence flow"
     assert.ok(requesterDetail.comments.some((comment) => comment.body === "This reply is allowed from Contributor access."));
     assert.equal(requesterDetail.comments.some((comment) => comment.body === "Internal procurement note for integration test."), false);
     await assert.rejects(tickets.get(unrelatedRequester, "requester", createdTicket.id), NotFoundException);
-    const resolvedTicket = await tickets.updateStatus(agent, { workspace: "agent", statusKey: "resolved" }, createdTicket.id);
+    await assert.rejects(tickets.updateStatus(agent, { workspace: "agent", statusKey: "resolved" }, createdTicket.id), /Complete the linked equipment request/);
+    await database.query("UPDATE equipment_requests SET status='delivered' WHERE id=$1",[equipmentId]);
+    await equipment.update(requester,equipmentId,{status:'confirmed'});
+    const resolvedTicket = await tickets.get(agent,"agent",createdTicket.id);
     assert.equal(resolvedTicket.statusGroup, "resolved");
+    assert.equal((await database.query<{status:string}>("SELECT status FROM equipment_requests WHERE id=$1",[equipmentId])).rows[0]?.status,"confirmed");
+    await assert.rejects(tickets.reopen(requester,"requester",createdTicket.id), /new equipment request/i);
+    const reportToday=new Date().toISOString().slice(0,10);
+    await database.query("UPDATE tickets SET created_at=now()-interval '2 days' WHERE id=$1",[createdTicket.id]);
+    const resolvedReport=await reports.getReports(agent,"agent",{from:reportToday,to:reportToday,teamId:null,priority:null,statusKey:null,timeZone:"UTC"});
+    assert.equal(resolvedReport.summary.resolved,resolvedReport.volume.reduce((sum,day)=>sum+day.resolved,0));
+    assert.ok(resolvedReport.summary.resolved>=1);
+    const declined=await equipment.otherRequest(requester,{justification:'Need an adapter',customFields:{itemName:'Other equipment',quantity:1,businessReason:'Need an adapter'}});
+    await equipment.update(administrator,declined.id,{status:'declined'});
+    assert.equal((await tickets.get(requester,"requester",declined.ticket_id)).statusGroup,"cancelled");
 
     await database.onModuleDestroy();
     database = new databaseModule.DatabaseService();
@@ -396,6 +519,23 @@ test("PostgreSQL migrations, ticket visibility, and assignment persistence flow"
     const persistedAgentDetail = await restartedTickets.get(agent, "agent", createdTicket.id);
     assert.equal(persistedAgentDetail.statusGroup, "resolved");
     assert.ok(persistedAgentDetail.comments.some((comment) => comment.body === "Internal procurement note for integration test."));
+    const { DirectoryController } = await import("../src/auth/directory.controller.js");
+    const directory = new DirectoryController(database);
+    await database.query("INSERT INTO directory_accounts(directory_id,user_id,pending_email,pending_current_email,pending_observed_at) VALUES('cn=integration',$1,'new-requester@example.test',$2,now())",[requester.id,requester.email]);
+    await database.query("INSERT INTO user_sessions(id,user_id,created_at,expires_at,last_active_at) VALUES($1,$2,now(),now()+interval '1 day',now())",['a'.repeat(43),requester.id]);
+    await database.query("INSERT INTO password_reset_tokens(user_id,token_hash,expires_at) VALUES($1,$2,now()+interval '1 hour')",[requester.id,'b'.repeat(64)]);
+    await assert.rejects(directory.approveEmail(administrator,{userId:requester.id,currentEmail:requester.email,directoryEmail:'stale@example.test',confirm:true}),ConflictException);
+    await assert.rejects(directory.approveEmail(requester,{userId:requester.id,currentEmail:requester.email,directoryEmail:'new-requester@example.test',confirm:true}),ForbiddenException);
+    await database.query("UPDATE directory_accounts SET pending_observed_at=now()-interval '16 minutes' WHERE user_id=$1",[requester.id]);
+    await assert.rejects(directory.approveEmail(administrator,{userId:requester.id,currentEmail:requester.email,directoryEmail:'new-requester@example.test',confirm:true}),ConflictException);
+    await database.query('UPDATE directory_accounts SET pending_email=$2,pending_observed_at=now() WHERE user_id=$1',[requester.id,unrelatedRequester.email]);
+    await assert.rejects(directory.approveEmail(administrator,{userId:requester.id,currentEmail:requester.email,directoryEmail:unrelatedRequester.email,confirm:true}),ConflictException);
+    await database.query("UPDATE directory_accounts SET pending_email='new-requester@example.test' WHERE user_id=$1",[requester.id]);
+    await directory.approveEmail(administrator,{userId:requester.id,currentEmail:requester.email,directoryEmail:'new-requester@example.test',confirm:true});
+    assert.equal((await database.query('SELECT 1 FROM user_sessions WHERE user_id=$1',[requester.id])).rowCount,0);
+    assert.equal((await database.query('SELECT 1 FROM password_reset_tokens WHERE user_id=$1 AND invalidated_at IS NOT NULL',[requester.id])).rowCount,1);
+    assert.equal((await database.query('SELECT 1 FROM admin_audit_log WHERE event_key=\'directory_email_approved\' AND entity_id=$1',[requester.id])).rowCount,1);
+    assert.equal((await new userModule.UserRepository(database).findActiveById(requester.id))?.email,'new-requester@example.test');
   } finally {
     await database?.onModuleDestroy();
     restoreEnvironment();

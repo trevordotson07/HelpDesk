@@ -11,7 +11,10 @@ HelpDesk is a self-hosted ticketing platform for an organization's IT team. The 
 - Collect IT requests with customizable forms, categories, priorities, and attachments.
 - Give support staff shared queues, team routing, assignment, replies, internal notes, and saved responses.
 - Manage requester, agent, administrator, and custom-role access.
+- Let users sign in with local passwords or optionally connect Google, Microsoft, and Apple accounts.
 - Customize organization branding, themes, notifications, service targets, schedules, and saved views.
+- Track equipment requests, approvals, issued devices, and team reports.
+- Optionally connect directory sync, inbound email, Microsoft Teams notifications, and ticket automations.
 - Keep ticket data and uploaded files on your server with PostgreSQL and persistent Docker volumes.
 
 ## Screenshots
@@ -45,6 +48,10 @@ HelpDesk can stay on a private local network; users do not need a public domain.
 ## Documentation
 
 - [Detailed setup guide](docs/SETUP.md)
+- [Configure Google, Microsoft, and Apple sign-in](docs/EXTERNAL_SIGN_IN.md)
+- [Connect LDAP or Active Directory](docs/DIRECTORY_SYNC.md)
+- [Configure inbound email](docs/INBOUND_EMAIL.md)
+- [Configure Microsoft Teams notifications](docs/TEAMS_NOTIFICATIONS.md)
 - [Nginx Proxy Manager and HTTPS](docs/NGINX_PROXY_MANAGER.md)
 - [Back up and restore tickets and attachments](docs/BACKUP_RESTORE.md)
 - [Report a bug or request a feature](https://github.com/trevordotson07/HelpDesk/issues)

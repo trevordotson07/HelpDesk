@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
 import { CalendarDays, Check, Clock3, Globe2, Mail, Plus, Save, Server, ShieldCheck, Target, Trash2, X } from "lucide-react";
 import { AdminBrandingCard, type OrganizationBranding } from "./AdminBrandingCard.js";
 import { AdminOrganizationSavedViewsSettings } from "./AdminSavedViewsPage.js";
+import { TeamsNotificationsCard } from "./TeamsNotificationsCard.js";
+import { NotificationDeliveriesCard } from "./NotificationDeliveriesCard.js";
 import type { SavedView, SavedViewsResponse } from "./saved-views.js";
 
 interface OrganizationSettings {
@@ -401,6 +403,7 @@ export function AdminSettingsPage({
         {canManageBranding && <a href="#settings-branding">Branding</a>}
         {canManageSettings && <>
           <a href="#settings-email">Email</a>
+          <a href="#settings-teams">Teams alerts</a>
           <a href="#settings-account">Account access</a>
           <a href="#settings-mfa">Security</a>
           <a href="#settings-closure">Ticket closure</a>
@@ -408,6 +411,7 @@ export function AdminSettingsPage({
           <a href="#settings-schedule">Business schedule</a>
           <a href="#settings-retention">Data retention</a>
           <a href="#settings-saved-views">Saved views</a>
+          <a href="#settings-deliveries">Deliveries</a>
         </>}
       </nav>
 
@@ -747,7 +751,10 @@ export function AdminSettingsPage({
         </form>
       )}
 
+      {canManageSettings && !isLoading && settings && <TeamsNotificationsCard />}
+
       {canManageSettings && <AdminOrganizationSavedViewsSettings organizationSavedViews={organizationSavedViews} onSavedViewsSaved={onSavedViewsSaved} />}
+      {canManageSettings && <NotificationDeliveriesCard />}
       {canManageSettings && settings && <div className="settings-save-row">
         <span><ShieldCheck size={14} /> Changes apply across the organization.</span>
         <button type="submit" form="organization-settings-form" className="primary-button" disabled={isSaving}>

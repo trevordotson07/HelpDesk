@@ -1,10 +1,12 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { DatabaseService } from "../database/database.service.js";
 import type { AuthUser } from "../auth/auth.types.js";
 import type { TicketCommentView, TicketDetail, TicketView, WorkspaceRole } from "./ticket.types.js";
 import { MailerService } from "./mailer.service.js";
 import { OrganizationSettingsService } from "../settings/organization-settings.service.js";
 import { DEFAULT_EMAIL_TEMPLATES, renderEmailSubject, renderEmailTemplate } from "../settings/email-templates.js";
+import { TeamsWebhookService, type TeamsNoticeEvent, type TeamsTicketNotice } from "./teams-webhook.service.js";
+import { NotificationOutboxService } from "./notification-outbox.service.js";
 
 interface TicketEmailContext {
   ticket_number: string;
@@ -25,9 +27,18 @@ export class TicketNotificationsService {
     private readonly database: DatabaseService,
     private readonly mailer: MailerService,
     private readonly settings: OrganizationSettingsService,
+    private readonly teams?: TeamsWebhookService,
+    @Optional() private readonly outbox?: NotificationOutboxService,
   ) {}
 
   async ticketCreated(ticket: TicketView, requesterEmail: string): Promise<void> {
+    await this.database.afterCommit(async () => {
+      await this.sendTeams("new_ticket", this.teamsNotice(ticket));
+      await this.sendTicketCreated(ticket, requesterEmail);
+    });
+  }
+
+  private async sendTicketCreated(ticket: TicketView, requesterEmail: string): Promise<void> {
     if (!this.mailer.isConfigured) return;
 
     try {
@@ -71,6 +82,15 @@ export class TicketNotificationsService {
   }
 
   async publicReplyAdded(
+    ticketId: string,
+    author: AuthUser,
+    workspace: WorkspaceRole,
+    comment: TicketCommentView,
+  ): Promise<void> {
+    await this.database.afterCommit(() => this.sendPublicReplyAdded(ticketId, author, workspace, comment));
+  }
+
+  private async sendPublicReplyAdded(
     ticketId: string,
     author: AuthUser,
     workspace: WorkspaceRole,
@@ -138,6 +158,7 @@ export class TicketNotificationsService {
   }
 
   async ticketResolved(ticket: TicketDetail): Promise<void> {
+    await this.sendTeams("ticket_resolved", this.teamsNotice(ticket));
     if (!this.mailer.isConfigured) return;
 
     try {
@@ -167,6 +188,7 @@ export class TicketNotificationsService {
   }
 
   async ticketClosed(ticketId: string): Promise<void> {
+    await this.sendTeamsForTicket("ticket_closed", ticketId);
     if (!this.mailer.isConfigured) return;
 
     try {
@@ -196,6 +218,56 @@ export class TicketNotificationsService {
     } catch (error) {
       this.logger.warn(`Could not prepare the closed-ticket notification: ${errorMessage(error)}`);
     }
+  }
+
+  async ticketAssigned(ticketId: string): Promise<void> {
+    await this.sendTeamsForTicket("ticket_assigned", ticketId);
+  }
+
+  async sendTeamsTest(): Promise<void> {
+    if (!this.teams) throw new Error("Teams notifications are unavailable.");
+    await this.teams.sendTest();
+  }
+
+  teamsStatus() {
+    return this.teams?.getStatus() ?? { configured: false, events: {} };
+  }
+
+  private async sendTeams(event: TeamsNoticeEvent, ticket: TeamsTicketNotice): Promise<void> {
+    try { if(this.outbox) await this.outbox.teamsNotice(event,ticket); else await this.teams?.send(event, ticket); }
+    catch (error) { this.logger.warn(`Could not prepare Teams notification: ${errorMessage(error)}`); }
+  }
+
+  private async sendTeamsForTicket(event: TeamsNoticeEvent, ticketId: string): Promise<void> {
+    try {
+      const ticket = await this.database.query<{ ticket_number: string; title: string; status_name: string; priority_name: string; team_name: string }>(`
+        SELECT ticket.ticket_number::text, ticket.title, status.name AS status_name,
+          priority.name AS priority_name, team.name AS team_name
+        FROM tickets ticket
+        JOIN ticket_statuses status ON status.id=ticket.status_id
+        JOIN ticket_priorities priority ON priority.id=ticket.priority_id
+        JOIN teams team ON team.id=ticket.routed_team_id
+        WHERE ticket.id=$1
+      `, [ticketId]);
+      const row = ticket.rows[0];
+      if (row) await this.sendTeams(event, { ticketNumber: row.ticket_number, title: row.title, status: row.status_name, priority: row.priority_name, team: row.team_name, url: this.ticketUrl(ticketId) });
+    } catch (error) { this.logger.warn(`Could not prepare Teams notification: ${errorMessage(error)}`); }
+  }
+
+  private teamsNotice(ticket: TicketView): TeamsTicketNotice {
+    return {
+      ticketNumber: ticket.ticketNumber,
+      title: ticket.title,
+      status: ticket.statusName,
+      priority: ticket.priorityName,
+      team: ticket.teamName,
+      url: this.ticketUrl(ticket.id),
+    };
+  }
+
+  private ticketUrl(ticketId: string): string | undefined {
+    const base = process.env.APP_BASE_URL?.trim().replace(/\/$/, "");
+    return base ? `${base}/?ticket=${encodeURIComponent(ticketId)}` : undefined;
   }
 
   async slaTargetAlert(ticketId: string, target: SlaTarget, alert: SlaAlert): Promise<boolean> {
@@ -306,10 +378,13 @@ export class TicketNotificationsService {
 
   private async deliver(recipients: string[], subject: string, text: string): Promise<number> {
     const uniqueRecipients = [...new Set(recipients.map((recipient) => recipient.trim().toLowerCase()).filter(Boolean))];
+    const optedOut = await this.database.query<{email:string}>('SELECT lower(email) AS email FROM users WHERE email_notifications=false AND lower(email)=ANY($1::text[])',[uniqueRecipients]);
+    const excluded = new Set(optedOut.rows.map(row => row.email));
     let sentCount = 0;
-    for (const to of uniqueRecipients) {
+    for (const to of uniqueRecipients.filter(email => !excluded.has(email))) {
       try {
-        await this.mailer.send({ to, subject, text });
+        if(this.outbox)await this.outbox.email({to,subject,text},'ticket_email');
+        else await this.mailer.send({ to, subject, text });
         sentCount += 1;
       } catch (error) {
         this.logger.warn(`Email delivery failed (recipient omitted): ${errorMessage(error)}`);

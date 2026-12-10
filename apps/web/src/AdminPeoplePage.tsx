@@ -1,3 +1,4 @@
+import { DirectorySyncCard } from "./DirectorySyncCard.js";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { AlertCircle, Check, Copy, KeyRound, Mail, Plus, Search, ShieldCheck, UserPlus, Users, X } from "lucide-react";
 import { AdminCreateModal } from "./AdminCreateModal.js";
@@ -180,6 +181,7 @@ export function AdminPeoplePage() {
   if (isLoading) return <div className="admin-people-page"><div className="panel people-loading" role="status">Loading people and roles…</div></div>;
 
   return <div className="admin-people-page">
+    <DirectorySyncCard onSynced={() => { void loadPeople().then(setData); }} />
     <div className="page-heading-row settings-page-heading">
       <div><span className="settings-eyebrow">ORGANIZATION</span><h1>People &amp; roles</h1><p className="page-description">Manage who can sign in and which workspaces they can use.</p></div>
       <button type="button" className="primary-button people-add-button" onClick={() => { setShowCreateForm(true); setError(""); setMessage(""); }}><UserPlus size={15} />Add person</button>

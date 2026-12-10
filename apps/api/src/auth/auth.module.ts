@@ -1,3 +1,4 @@
+import { DirectoryController } from "./directory.controller.js";
 import { Module } from "@nestjs/common";
 import { AuthenticationModule } from "@nestjs/authentication";
 import { AuthController, SetupController } from "./auth.controller.js";
@@ -18,6 +19,11 @@ import { PostgresMfaStore } from "./postgres-mfa.store.js";
 import { MfaPolicyService } from "./mfa-policy.service.js";
 import { MfaController } from "./mfa.controller.js";
 import { readMfaEncryptionKey } from "./mfa-config.js";
+import { ExternalIdentitiesService } from "./external-identities.service.js";
+import { OidcController } from "./oidc.controller.js";
+import { oidcOptions } from "./oidc-config.js";
+import { PostgresOidcStateStore } from "./postgres-oidc-state.store.js";
+import { AppleAuthService } from "./apple-auth.service.js";
 
 const trustedOrigins = (process.env.TRUSTED_ORIGINS ?? "")
   .split(",")
@@ -51,9 +57,10 @@ const mfaEncryptionKey = readMfaEncryptionKey();
           encryption: { keys: [mfaEncryptionKey] },
         },
       } : {}),
+      oidc: oidcOptions,
     }),
   ],
-  controllers: [AuthController, MfaController, SetupController, AdminPeopleController, AdminRolesController],
-  providers: [AuthService, AdminPeopleService, AccountInvitationsService, PasswordResetService, AdminRolesService, MfaPolicyService, UserRepository, PostgresSessionStore, PostgresMfaStore, SessionAuthProvider],
+  controllers: [DirectoryController, AuthController, MfaController, OidcController, SetupController, AdminPeopleController, AdminRolesController],
+  providers: [AuthService, ExternalIdentitiesService, AppleAuthService, AdminPeopleService, AccountInvitationsService, PasswordResetService, AdminRolesService, MfaPolicyService, UserRepository, PostgresSessionStore, PostgresMfaStore, PostgresOidcStateStore, SessionAuthProvider],
 })
 export class AuthModule {}

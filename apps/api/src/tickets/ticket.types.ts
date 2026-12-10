@@ -20,6 +20,20 @@ export interface UpdateTicketStatusInput {
   statusKey: "new" | "in_progress" | "waiting_on_requester" | "resolved" | "cancelled";
 }
 
+export interface BulkUpdateTicketStatusInput extends UpdateTicketStatusInput {
+  ticketIds: string[];
+}
+
+export interface BulkUpdateTicketInput {
+  workspace: WorkspaceRole;
+  ticketIds: string[];
+  action: "status" | "priority" | "assignment";
+  statusKey?: UpdateTicketStatusInput["statusKey"];
+  priorityKey?: string;
+  teamId?: string;
+  primaryAssigneeId?: string | null;
+}
+
 export type TicketFollowerAccessLevel = "view_only" | "contributor";
 
 export interface UpdateTicketFollowersInput {

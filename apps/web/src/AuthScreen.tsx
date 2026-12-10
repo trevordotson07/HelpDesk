@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { AlertCircle, Check, CheckCircle2, ClipboardCopy, LoaderCircle, Moon, ShieldCheck, Sun } from "lucide-react";
+import { AlertCircle, Apple, Check, CheckCircle2, ClipboardCopy, LoaderCircle, Moon, ShieldCheck, Sun } from "lucide-react";
 import { brandAccentStyles } from "./brand-accent.js";
 
 export type AuthView = "loading" | "setup" | "setup-disabled" | "sign-in" | "change-password" | "accept-invitation" | "request-password-reset" | "reset-password" | "offline" | "workspace";
@@ -31,11 +31,22 @@ type AuthScreenProps = {
   onRequestPasswordReset: () => void;
   onGoToSignIn: () => void;
   notice?: string;
+  initialMfaStage?: "verify" | "enroll" | null;
+  onInitialMfaHandled?: () => void;
 };
 
 type PublicSignupPolicy = { enabled: boolean; allowedEmailDomains: string[] };
 type MfaStage = "none" | "verify" | "enroll" | "recovery-codes";
 type MfaEnrollment = { secret: string; uri: string };
+type OidcProvider = "google" | "microsoft" | "apple";
+
+function isOidcProvider(value: unknown): value is OidcProvider {
+  return value === "google" || value === "microsoft" || value === "apple";
+}
+
+function oidcProviderLabel(provider: OidcProvider): string {
+  return provider === "google" ? "Google" : provider === "microsoft" ? "Microsoft" : "Apple";
+}
 
 function responseMessage(payload: unknown): string | null {
   if (!payload || typeof payload !== "object") return null;
@@ -45,7 +56,7 @@ function responseMessage(payload: unknown): string | null {
   return null;
 }
 
-export function AuthScreen({ view, invitationToken, passwordResetToken, darkMode, organizationName: brandName, logoUrl, brandColor, onToggleTheme, onAuthenticated, onRetry, onRequestPasswordReset, onGoToSignIn, setupAvailable, notice }: AuthScreenProps) {
+export function AuthScreen({ view, invitationToken, passwordResetToken, darkMode, organizationName: brandName, logoUrl, brandColor, onToggleTheme, onAuthenticated, onRetry, onRequestPasswordReset, onGoToSignIn, setupAvailable, notice, initialMfaStage, onInitialMfaHandled }: AuthScreenProps) {
   const [organizationName, setOrganizationName] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
@@ -54,6 +65,7 @@ export function AuthScreen({ view, invitationToken, passwordResetToken, darkMode
   const [confirmPassword, setConfirmPassword] = useState("");
   const [setupToken, setSetupToken] = useState("");
   const [signupPolicy, setSignupPolicy] = useState<PublicSignupPolicy | null>(null);
+  const [oidcProviders, setOidcProviders] = useState<OidcProvider[]>([]);
   const [signupMode, setSignupMode] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -84,6 +96,57 @@ export function AuthScreen({ view, invitationToken, passwordResetToken, darkMode
     setRecoveryCodes([]);
     setRecoveryCodesCopied(false);
   }, [view]);
+
+  useEffect(() => {
+    if (view !== "sign-in") {
+      setOidcProviders([]);
+      return;
+    }
+    let active = true;
+    fetch("/api/auth/oidc/providers", { credentials: "same-origin" })
+      .then(async (response) => response.ok ? response.json() as Promise<{ providers?: unknown }> : null)
+      .then((payload) => {
+        if (!active || !Array.isArray(payload?.providers)) return;
+        setOidcProviders(payload.providers.filter(isOidcProvider));
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [view]);
+
+  useEffect(() => {
+    if (view !== "sign-in" || !initialMfaStage) return;
+    if (initialMfaStage === "verify") {
+      onInitialMfaHandled?.();
+      setMfaStage("verify");
+      setError("");
+      return;
+    }
+    let active = true;
+    setBusy(true);
+    fetch("/api/auth/mfa/enroll", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+    })
+      .then(async (response) => ({ response, payload: await response.json().catch(() => null) as MfaEnrollment | null }))
+      .then(({ response, payload }) => {
+        if (!active) return;
+        if (!response.ok || !payload || typeof payload.secret !== "string" || typeof payload.uri !== "string") {
+          setError(responseMessage(payload) ?? "Authenticator setup could not start. Ask an administrator to check the server settings.");
+          return;
+        }
+        setMfaEnrollment(payload);
+        setMfaCode("");
+        setMfaStage("enroll");
+      })
+      .catch(() => { if (active) setError("Authenticator setup could not start. Check the server connection and try again."); })
+      .finally(() => {
+        if (!active) return;
+        setBusy(false);
+        onInitialMfaHandled?.();
+      });
+    return () => { active = false; };
+  }, [initialMfaStage, onInitialMfaHandled, view]);
 
   useEffect(() => {
     if (view !== "sign-in") {
@@ -443,6 +506,13 @@ export function AuthScreen({ view, invitationToken, passwordResetToken, darkMode
                   {(isPasswordResetRequest || isPasswordReset) && <button className="auth-secondary-link" type="button" onClick={onGoToSignIn}>Back to sign in</button>}
                 </form>
               )}
+              {view === "sign-in" && !isSignup && oidcProviders.length > 0 && <div className="auth-oauth-options" aria-label="Other sign-in methods">
+                <div className="auth-separator"><span>or continue with</span></div>
+                {oidcProviders.map((provider) => <a className="auth-oauth-button" href={`/api/auth/oidc/${provider}/start`} key={provider}>
+                  <span className={`auth-oauth-mark auth-oauth-mark-${provider}`} aria-hidden="true">{provider === "google" ? "G" : provider === "microsoft" ? <i><b /><b /><b /><b /></i> : <Apple size={17} />}</span>
+                  <span>{provider === "apple" ? "Sign in with Apple" : `Continue with ${oidcProviderLabel(provider)}`}</span>
+                </a>)}
+              </div>}
               {view === "sign-in" && signupPolicy?.enabled && <div className="auth-signup-switch">
                 <span>{isSignup ? "Already have an account?" : "Need an account?"}</span>
                 <button type="button" onClick={toggleSignupMode}>{isSignup ? "Back to sign in" : "Create a requester account"}</button>

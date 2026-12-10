@@ -40,7 +40,32 @@ services:
       SMTP_USERNAME: ${SMTP_USERNAME:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-HelpDesk <no-reply@example.org>}
+      SMTP_REPLY_TO: ${SMTP_REPLY_TO:-}
+      TEAMS_WORKFLOW_WEBHOOK_URL: ${TEAMS_WORKFLOW_WEBHOOK_URL:-}
+      TEAMS_NOTIFY_NEW_TICKETS: ${TEAMS_NOTIFY_NEW_TICKETS:-false}
+      TEAMS_NOTIFY_ASSIGNMENTS: ${TEAMS_NOTIFY_ASSIGNMENTS:-false}
+      TEAMS_NOTIFY_RESOLVED: ${TEAMS_NOTIFY_RESOLVED:-false}
+      TEAMS_NOTIFY_CLOSED: ${TEAMS_NOTIFY_CLOSED:-false}
       APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8080}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
+      MICROSOFT_CLIENT_SECRET: ${MICROSOFT_CLIENT_SECRET:-}
+      MICROSOFT_TENANT_ID: ${MICROSOFT_TENANT_ID:-}
+      INBOUND_EMAIL_SECRET: ${INBOUND_EMAIL_SECRET:-}
+      LDAP_SYNC_INTERVAL_MINUTES: ${LDAP_SYNC_INTERVAL_MINUTES:-0}
+      LDAP_GROUP_ROLE_MAP: ${LDAP_GROUP_ROLE_MAP:-}
+      LDAP_URL: ${LDAP_URL:-}
+      LDAP_BIND_DN: ${LDAP_BIND_DN:-}
+      LDAP_BIND_PASSWORD: ${LDAP_BIND_PASSWORD:-}
+      LDAP_BASE_DN: ${LDAP_BASE_DN:-}
+      LDAP_FILTER: ${LDAP_FILTER:-(objectClass=person)}
+      LDAP_EMAIL_ATTRIBUTE: ${LDAP_EMAIL_ATTRIBUTE:-mail}
+      LDAP_NAME_ATTRIBUTE: ${LDAP_NAME_ATTRIBUTE:-displayName}
+      APPLE_SERVICES_ID: ${APPLE_SERVICES_ID:-}
+      APPLE_TEAM_ID: ${APPLE_TEAM_ID:-}
+      APPLE_KEY_ID: ${APPLE_KEY_ID:-}
+      APPLE_PRIVATE_KEY_BASE64: ${APPLE_PRIVATE_KEY_BASE64:-}
       EMAIL_NOTIFY_NEW_TICKETS: ${EMAIL_NOTIFY_NEW_TICKETS:-true}
       EMAIL_NOTIFY_PUBLIC_REPLIES: ${EMAIL_NOTIFY_PUBLIC_REPLIES:-true}
       EMAIL_NOTIFY_RESOLVED: ${EMAIL_NOTIFY_RESOLVED:-true}
@@ -81,6 +106,33 @@ services:
       start_period: 5s
     restart: unless-stopped
 
+  backup:
+    profiles: [scheduled-backups]
+    build:
+      context: .
+      dockerfile: apps/backup/Dockerfile
+    environment:
+      PGHOST: database
+      PGPORT: 5432
+      PGUSER: helpdesk
+      PGDATABASE: helpdesk
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
+      HELPDESK_ENV_FILE: /run/helpdesk/.env
+      ATTACHMENT_SOURCE: /var/lib/helpdesk/attachments
+      BACKUP_DIRECTORY: /var/lib/helpdesk/backups
+    volumes:
+      - attachments_data:/var/lib/helpdesk/attachments:ro
+      - backup_data:/var/lib/helpdesk/backups
+      - ./.env:/run/helpdesk/.env:ro
+    depends_on:
+      database:
+        condition: service_healthy
+    init: true
+    restart: unless-stopped
+
 volumes:
   postgres_data:
   attachments_data:
+  backup_data:

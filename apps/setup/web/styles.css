@@ -168,7 +168,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, summary:focus-visibl
 .setup-form-heading { margin-bottom: -4px; }
 .setup-form-heading p { margin: 4px 0 0; color: var(--muted); font-size: var(--uui-type-14); line-height: 1.5; }
 .auth-field { display: grid; gap: 6px; color: var(--secondary); font-size: var(--uui-type-14); font-weight: 500; }
-.auth-field input { width: 100%; height: 42px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: var(--uui-radius-md); background: var(--surface); color: var(--text); font-size: var(--uui-type-14); font-weight: 400; }
+.auth-field input, .auth-field select { width: 100%; height: 42px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: var(--uui-radius-md); background: var(--surface); color: var(--text); font-size: var(--uui-type-14); font-weight: 400; }
 .auth-field input::placeholder { color: #a0a1a7; }
 .auth-field input:focus { border-color: var(--uui-brand-500); outline: 0; box-shadow: 0 0 0 3px rgb(127 86 217 / 13%); }
 .auth-primary-button, .auth-secondary-button { display: inline-flex; min-height: 42px; align-items: center; justify-content: center; gap: 8px; padding: 0 16px; border-radius: var(--uui-radius-md); font-size: var(--uui-type-14); font-weight: 600; text-decoration: none; cursor: pointer; transition: opacity 120ms ease, transform 120ms ease, background-color 120ms ease; }

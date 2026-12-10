@@ -1,5 +1,5 @@
 import { BadRequestException } from "@nestjs/common";
-import type { AddCommentInput, CreateTicketInput, TicketFollowerAccessLevel, UpdateTicketAssignmentInput, UpdateTicketDetailsInput, UpdateTicketFollowersInput, UpdateTicketStatusInput, WorkspaceRole } from "./ticket.types.js";
+import type { AddCommentInput, BulkUpdateTicketInput, BulkUpdateTicketStatusInput, CreateTicketInput, TicketFollowerAccessLevel, UpdateTicketAssignmentInput, UpdateTicketDetailsInput, UpdateTicketFollowersInput, UpdateTicketStatusInput, WorkspaceRole } from "./ticket.types.js";
 
 const workspaceRoles = new Set<WorkspaceRole>(["requester", "agent", "admin"]);
 const staffStatusKeys = new Set(["new", "in_progress", "waiting_on_requester", "resolved", "cancelled"]);
@@ -10,6 +10,54 @@ export function parseWorkspace(value: unknown): WorkspaceRole {
     throw new BadRequestException("Choose a valid workspace.");
   }
   return value as WorkspaceRole;
+}
+
+export function parseTicketSearchQuery(value: unknown): string {
+  if (typeof value !== "string") throw new BadRequestException("Enter at least two characters to search tickets.");
+  const query = value.trim().replace(/\s+/g, " ");
+  if (query.length < 2 || query.length > 100) {
+    throw new BadRequestException("Ticket searches must be between 2 and 100 characters.");
+  }
+  return query;
+}
+
+export function parseBulkUpdateTicketStatus(body: unknown): BulkUpdateTicketStatusInput {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new BadRequestException("A bulk ticket update is required.");
+  const record = body as Record<string, unknown>;
+  const workspace = parseWorkspace(record.workspace);
+  if (!Array.isArray(record.ticketIds) || record.ticketIds.length === 0 || record.ticketIds.length > 200) {
+    throw new BadRequestException("Select between 1 and 200 tickets to update.");
+  }
+  const ticketIds = record.ticketIds.map(parseTicketId);
+  if (new Set(ticketIds).size !== ticketIds.length) throw new BadRequestException("A ticket can only be selected once.");
+  if (typeof record.statusKey !== "string" || !staffStatusKeys.has(record.statusKey)) {
+    throw new BadRequestException("Choose a valid ticket status.");
+  }
+  return { workspace, ticketIds, statusKey: record.statusKey as UpdateTicketStatusInput["statusKey"] };
+}
+
+export function parseBulkUpdateTicket(body: unknown): BulkUpdateTicketInput {
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new BadRequestException("A bulk ticket update is required.");
+  const record = body as Record<string, unknown>;
+  const workspace = parseWorkspace(record.workspace);
+  if (!Array.isArray(record.ticketIds) || record.ticketIds.length === 0 || record.ticketIds.length > 200) throw new BadRequestException("Select between 1 and 200 tickets to update.");
+  const ticketIds = record.ticketIds.map(parseTicketId);
+  if (new Set(ticketIds).size !== ticketIds.length) throw new BadRequestException("A ticket can only be selected once.");
+  if (record.action === "status") {
+    if (typeof record.statusKey !== "string" || !staffStatusKeys.has(record.statusKey)) throw new BadRequestException("Choose a valid ticket status.");
+    return { workspace, ticketIds, action: "status", statusKey: record.statusKey as UpdateTicketStatusInput["statusKey"] };
+  }
+  if (record.action === "priority") {
+    if (typeof record.priorityKey !== "string" || !["low", "normal", "high", "urgent"].includes(record.priorityKey)) throw new BadRequestException("Choose a valid ticket priority.");
+    return { workspace, ticketIds, action: "priority", priorityKey: record.priorityKey };
+  }
+  if (record.action === "assignment") {
+    return {
+      workspace, ticketIds, action: "assignment", teamId: parseUuid(record.teamId, "team"),
+      primaryAssigneeId: record.primaryAssigneeId === null ? null : parseUuid(record.primaryAssigneeId, "assignee"),
+    };
+  }
+  throw new BadRequestException("Choose a supported bulk action.");
 }
 
 export function parseCreateTicket(body: unknown): CreateTicketInput {

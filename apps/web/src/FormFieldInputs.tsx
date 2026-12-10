@@ -4,10 +4,12 @@ export function FormFieldInputs({
   fields,
   values,
   onChange,
+  hiddenKeys = [],
 }: {
   fields: TicketFormField[];
   values: Record<string, string>;
   onChange: (key: string, value: string) => void;
+  hiddenKeys?: string[];
 }) {
   const visibleFields = visibleTicketFormFields(fields, values);
   if (visibleFields.length === 0) return null;
@@ -22,7 +24,7 @@ export function FormFieldInputs({
   }
 
   return <div className="equipment-fields ticket-custom-fields">
-    {visibleFields.map((field) => <label className="form-field" key={field.key}>
+    {visibleFields.filter((field) => !hiddenKeys.includes(field.key)).map((field) => <label className="form-field" key={field.key}>
       <span>{field.label}{field.required && <> <b>*</b></>}</span>
       {field.type === "textarea" ? <textarea
         required={field.required}
@@ -39,6 +41,7 @@ export function FormFieldInputs({
         {(field.options ?? []).map((option) => <option key={option} value={option}>{option}</option>)}
       </select> : <input
         type={field.type === "number" ? "number" : field.type === "date" ? "date" : "text"}
+        step={field.type === "number" ? "any" : undefined}
         required={field.required}
         maxLength={field.type === "text" ? field.maxLength : undefined}
         min={field.type === "number" ? field.min : undefined}

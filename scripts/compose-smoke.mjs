@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
+import { readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const repositoryRoot = fileURLToPath(new URL("../", import.meta.url));
 const baseUrl = (process.env.HELPDESK_SMOKE_BASE_URL ?? "http://127.0.0.1:8080").replace(/\/$/, "");
@@ -97,8 +100,8 @@ function verifyMigrations() {
     "SELECT migration_id FROM helpdesk_schema_migrations ORDER BY migration_id",
   );
   const migrations = output.trim().split(/\r?\n/);
-  assert.equal(migrations.length, 20, `Expected 20 applied migrations; found ${migrations.length}.`);
-  assert.equal(migrations.at(-1), "019_user_profile_image.sql");
+  const expected = readdirSync(join(repositoryRoot, "apps/api/migrations")).filter((name) => name.endsWith(".sql")).sort();
+  assert.deepEqual(migrations, expected, "Every application migration should be present and applied in order.");
 }
 
 await waitForHttpReady(180_000);
@@ -238,4 +241,20 @@ const download = await request("GET", `/api/tickets/${ticket.id}/attachments/${a
 requireStatus(download, 200, "Attachment after service restart");
 assert.equal(download.text, attachmentText);
 
-console.log("Compose smoke passed: setup, session, appearance preference, saved replies, ticket, reply, attachment, resolution, and persistence across service restarts.");
+const backupDirectory = join(tmpdir(), `helpdesk-compose-restore-${process.pid}-${Date.now()}`);
+try {
+  execFileSync("node", ["scripts/backup.mjs", "create", backupDirectory], { cwd: repositoryRoot, encoding: "utf8", stdio: "inherit" });
+  compose("exec", "-T", "database", "psql", "-v", "ON_ERROR_STOP=1", "-U", "helpdesk", "-d", "helpdesk", "-c", `UPDATE tickets SET title='Restore rehearsal mutation' WHERE id='${ticket.id}'`);
+  execFileSync("node", ["scripts/backup.mjs", "restore", backupDirectory, "--replace-current-data"], { cwd: repositoryRoot, encoding: "utf8", stdio: "inherit" });
+  await waitForHttpReady(120_000);
+  const rehearsedTicket = await request("GET", `/api/tickets/${ticket.id}?workspace=admin`, { cookie });
+  requireStatus(rehearsedTicket, 200, "Ticket after backup restore rehearsal");
+  assert.equal(rehearsedTicket.payload?.ticket?.title, "Compose smoke equipment request");
+  const rehearsedAttachment = await request("GET", `/api/tickets/${ticket.id}/attachments/${attachmentId}?workspace=admin`, { cookie });
+  requireStatus(rehearsedAttachment, 200, "Attachment after backup restore rehearsal");
+  assert.equal(rehearsedAttachment.text, attachmentText);
+} finally {
+  rmSync(backupDirectory, { recursive: true, force: true });
+}
+
+console.log("Compose smoke passed: first-admin setup, sessions, appearance, saved replies, ticket replies, attachments, service restarts, and verified backup/restore recovery.");

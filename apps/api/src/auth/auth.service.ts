@@ -96,6 +96,15 @@ export class AuthService {
     return user;
   }
 
+  async setPassword(userId: string, password: string): Promise<AuthUser> {
+    assertStrongPassword(password, "password");
+    const changed = await this.users.setPasswordIfMissingAndInvalidateSessions(userId, await this.passwordHasher.hash(password));
+    if (!changed) throw new ConflictException("This account already has a password, or is no longer active.");
+    const user = await this.users.findActiveById(userId);
+    if (!user) throw new UnauthorizedException("This account is no longer active.");
+    return user;
+  }
+
   async setupStatus(): Promise<{ required: boolean; available: boolean }> {
     const result = await this.database.query<{ setup_completed: boolean }>(
       "SELECT setup_completed FROM organizations WHERE id = 1",

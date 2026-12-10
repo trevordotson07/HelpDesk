@@ -6,7 +6,7 @@ import { safeContentType } from "./attachment.config.js";
 import { AttachmentsService, type IncomingTicketFile } from "./attachments.service.js";
 import { TicketAttachmentFilesInterceptor } from "./attachment-files.interceptor.js";
 import { TicketsService } from "./tickets.service.js";
-import { parseAddComment, parseCreateTicket, parseReopenWorkspace, parseTicketFeedback, parseTicketId, parseUpdateTicketAssignment, parseUpdateTicketDetails, parseUpdateTicketFollowers, parseUpdateTicketStatus, parseWorkspace } from "./ticket.validation.js";
+import { parseAddComment, parseBulkUpdateTicket, parseBulkUpdateTicketStatus, parseCreateTicket, parseReopenWorkspace, parseTicketFeedback, parseTicketId, parseTicketSearchQuery, parseUpdateTicketAssignment, parseUpdateTicketDetails, parseUpdateTicketFollowers, parseUpdateTicketStatus, parseWorkspace } from "./ticket.validation.js";
 
 interface DownloadResponse {
   setHeader(name: string, value: string): void;
@@ -23,6 +23,16 @@ export class TicketsController {
   ): Promise<{ tickets: Awaited<ReturnType<TicketsService["list"]>> }> {
     const selectedWorkspace = parseWorkspace(workspace ?? "requester");
     return { tickets: await this.tickets.list(user, selectedWorkspace) };
+  }
+
+  @Get("search")
+  async search(
+    @CurrentUser() user: AuthUser,
+    @Query("workspace") workspace: string | undefined,
+    @Query("q") query: string | undefined,
+  ): Promise<{ tickets: Awaited<ReturnType<TicketsService["search"]>> }> {
+    const selectedWorkspace = parseWorkspace(workspace ?? "requester");
+    return { tickets: await this.tickets.search(user, selectedWorkspace, parseTicketSearchQuery(query)) };
   }
 
   @Get(":ticketId")
@@ -101,6 +111,16 @@ export class TicketsController {
   ) {
     const input = parseUpdateTicketAssignment(body);
     return { assignment: await this.tickets.updateAssignment(user, input, parseTicketId(ticketId)) };
+  }
+
+  @Patch("bulk/status")
+  async updateBulkStatus(@CurrentUser() user: AuthUser, @Body() body: unknown) {
+    return this.tickets.updateBulkStatus(user, parseBulkUpdateTicketStatus(body));
+  }
+
+  @Patch("bulk/update")
+  async updateBulk(@CurrentUser() user: AuthUser, @Body() body: unknown) {
+    return this.tickets.updateBulk(user, parseBulkUpdateTicket(body));
   }
 
   @Patch(":ticketId/details")

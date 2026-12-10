@@ -92,6 +92,21 @@
             <pre id="setup-logs"></pre>
           </details>
 
+          <details class="setup-details">
+            <summary>Backup and restore</summary>
+            <p>Create a backup or verify an existing folder. Restoring replaces this installation’s tickets and attachments. Keep backups private: they include server credentials.</p>
+            <form id="backup-form" class="setup-form">
+              <label class="auth-field" for="backup-action">Action
+                <select id="backup-action"><option value="create">Create a backup</option><option value="verify">Verify a backup</option><option value="restore">Restore a backup</option></select>
+              </label>
+              <label class="auth-field" for="backup-folder">Backup folder
+                <input id="backup-folder" type="text" placeholder="Leave blank to create a folder under backups">
+              </label>
+              <p>Node.js 24 and Docker Compose are required on this server. Keep this window open until the operation finishes.</p>
+              <button class="auth-secondary-button" id="backup-submit" type="submit">Run backup action</button>
+            </form>
+          </details>
+
           <p class="auth-card-footnote">Local network access is available after setup. Internet access is optional and is not configured by this app.</p>
         </section>
         <footer class="setup-footer">HelpDesk runs on this server. Close this browser tab and the setup window when you are done. <a href="/assets/INTER-LICENSE.txt" target="_blank" rel="noreferrer">Inter font license</a>.</footer>

@@ -15,3 +15,10 @@ node_modules/
 
 # Keep the private, user-centered product timeline out of the public repository.
 /BUILD_PLAN.md
+
+# Backups contain organization data and server credentials.
+/backups/
+.helpdesk-backup.lock/
+__pycache__/
+test-results/
+playwright-report/

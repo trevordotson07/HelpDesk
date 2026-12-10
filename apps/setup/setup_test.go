@@ -9,9 +9,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 type commandResult struct {
@@ -582,6 +584,85 @@ func TestLocalControlRequestsRequireOriginAndToken(t *testing.T) {
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusForbidden {
 		t.Fatalf("bad session token status = %d, want 403", response.Code)
+	}
+}
+
+func TestBackupRequiresLocalAuthorizationAndRestoreConfirmation(t *testing.T) {
+	server := newSetupServer(t.TempDir(), "secret-token", &fakeCommandRunner{paths: map[string]bool{"node": true}}, "darwin", "arm64", "")
+	handler := server.Handler(webAssets)
+	check := func(origin, token, body string) int {
+		request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:41000/api/backup", strings.NewReader(body))
+		request.Host = "127.0.0.1:41000"
+		request.Header.Set("Origin", origin)
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("X-Setup-Token", token)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response.Code
+	}
+	if got := check("http://attacker.example", "secret-token", `{"action":"create"}`); got != http.StatusForbidden {
+		t.Fatalf("cross-origin backup = %d", got)
+	}
+	if got := check("http://127.0.0.1:41000", "wrong-token", `{"action":"create"}`); got != http.StatusForbidden {
+		t.Fatalf("bad token = %d", got)
+	}
+	if got := check("http://127.0.0.1:41000", "secret-token", `{"action":"restore","folder":"backups/test"}`); got != http.StatusBadRequest {
+		t.Fatalf("unconfirmed restore = %d", got)
+	}
+	if got := check("http://127.0.0.1:41000", "secret-token", `{"action":"verify","folder":""}`); got != http.StatusBadRequest {
+		t.Fatalf("missing folder = %d", got)
+	}
+	server.state.Phase = "maintenance"
+	if got := check("http://127.0.0.1:41000", "secret-token", `{"action":"create"}`); got != http.StatusConflict {
+		t.Fatalf("concurrent maintenance = %d", got)
+	}
+}
+
+func TestStatusClearsRuntimeStartingWhenReady(t *testing.T) {
+	runner := &fakeCommandRunner{paths: map[string]bool{"docker": true}, results: map[string]commandResult{
+		"docker compose version":                  {output: "Docker Compose"},
+		"docker info --format {{.ServerVersion}}": {output: "1.0"},
+	}}
+	server := newSetupServer(t.TempDir(), "secret-token", runner, "darwin", "arm64", "")
+	server.state.Phase = "starting_runtime"
+	request := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:41000/api/status", nil)
+	response := httptest.NewRecorder()
+	server.handleStatus(response, request)
+	if server.state.Phase != "idle" {
+		t.Fatalf("ready runtime left setup in %q", server.state.Phase)
+	}
+}
+
+type backupRecordingRunner struct{ calls chan []string }
+
+func (*backupRecordingRunner) LookPath(string) (string, error) { return "/mock/node", nil }
+func (runner *backupRecordingRunner) Run(_ context.Context, _ string, name string, args ...string) (string, error) {
+	runner.calls <- append([]string{name}, args...)
+	return "Backup restored", nil
+}
+func (*backupRecordingRunner) Start(string, string, ...string) error { return nil }
+
+func TestConfirmedRestorePassesFolderAsSingleArgument(t *testing.T) {
+	runner := &backupRecordingRunner{calls: make(chan []string, 1)}
+	server := newSetupServer(t.TempDir(), "secret-token", runner, "darwin", "arm64", "")
+	request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:41000/api/backup", strings.NewReader(`{"action":"restore","folder":"backups/April archive","confirm":true}`))
+	request.Host = "127.0.0.1:41000"
+	request.Header.Set("Origin", "http://127.0.0.1:41000")
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-Setup-Token", "secret-token")
+	response := httptest.NewRecorder()
+	server.Handler(webAssets).ServeHTTP(response, request)
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("restore status = %d", response.Code)
+	}
+	select {
+	case args := <-runner.calls:
+		want := []string{"node", filepath.Join("scripts", "backup.mjs"), "restore", "backups/April archive", "--replace-current-data"}
+		if !reflect.DeepEqual(args, want) {
+			t.Fatalf("restore arguments = %#v, want %#v", args, want)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("restore command was not invoked")
 	}
 }
 

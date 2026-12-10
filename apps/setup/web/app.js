@@ -23,8 +23,12 @@ const openApp = document.querySelector("#open-app");
 const stopButton = document.querySelector("#stop-button");
 const setupDetails = document.querySelector("#setup-details");
 const setupLogs = document.querySelector("#setup-logs");
+const backupForm = document.querySelector("#backup-form");
+const backupAction = document.querySelector("#backup-action");
+const backupFolder = document.querySelector("#backup-folder");
+const backupSubmit = document.querySelector("#backup-submit");
 
-const busyPhases = new Set(["downloading", "building", "checking", "stopping", "starting_runtime"]);
+const busyPhases = new Set(["downloading", "building", "checking", "stopping", "starting_runtime", "maintenance"]);
 let generatedSetupToken = "";
 let pollTimer;
 let appAddressEdited = false;
@@ -105,6 +109,7 @@ function renderStatus(data) {
 
   startForm.hidden = !runtimeReady;
   startButton.disabled = phaseBusy;
+  backupSubmit.disabled = phaseBusy;
   if (!appAddressEdited && document.activeElement !== appURLInput && data.config?.appBaseUrl) appURLInput.value = data.config.appBaseUrl;
   if (!appPortEdited && document.activeElement !== appPortInput && data.config?.port) appPortInput.value = data.config.port;
 
@@ -116,6 +121,7 @@ function renderStatus(data) {
   if (state.logs) {
     setupDetails.hidden = false;
     setupLogs.textContent = state.logs;
+    if (state.phase === "maintenance_complete" || state.phase === "error") setupDetails.open = true;
   } else {
     setupDetails.hidden = true;
   }
@@ -135,6 +141,24 @@ async function refreshStatus() {
     setProgress(error instanceof Error ? error.message : "The setup service could not be reached.", "error");
   }
 }
+
+backupForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const action = backupAction.value;
+  const folder = backupFolder.value.trim();
+  if (action !== "create" && !folder) { setProgress("Enter the backup folder.", "error"); return; }
+  const confirmRestore = action === "restore" && window.confirm("Restore this backup? Current tickets and attachments will be replaced. Preserve a current backup first.");
+  if (action === "restore" && !confirmRestore) return;
+  backupSubmit.disabled = true;
+  try {
+    const result = await sendJSON("/api/backup", { action, folder, confirm: confirmRestore });
+    setProgress(result.message, "busy");
+    await refreshStatus();
+  } catch (error) {
+    setProgress(error instanceof Error ? error.message : "Backup maintenance could not start.", "error");
+    backupSubmit.disabled = false;
+  }
+});
 
 runtimeDownload.addEventListener("click", async () => {
   runtimeDownload.disabled = true;

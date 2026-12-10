@@ -1,7 +1,8 @@
+import { DatabaseService } from "../database/database.service.js";
 import { randomUUID } from "node:crypto";
 import { mkdir, rename, stat, unlink } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException, type OnModuleInit } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional, type OnModuleInit } from "@nestjs/common";
 import type { AuthUser } from "../auth/auth.types.js";
 import { canUseWorkspace, hasPermission } from "../auth/permissions.js";
 import { attachmentStorageDirectory, isAttachmentTypeAllowed, maxAttachmentBytes, maxAttachmentsPerUpload, safeContentType, safeOriginalName } from "./attachment.config.js";
@@ -17,7 +18,7 @@ export interface IncomingTicketFile {
 
 @Injectable()
 export class AttachmentsService implements OnModuleInit {
-  constructor(private readonly tickets: TicketsRepository) {}
+  constructor(private readonly tickets: TicketsRepository, @Optional() private readonly database?: DatabaseService) {}
 
   async onModuleInit(): Promise<void> {
     await mkdir(attachmentStorageDirectory, { recursive: true, mode: 0o700 });
@@ -65,6 +66,7 @@ export class AttachmentsService implements OnModuleInit {
         const destination = join(attachmentStorageDirectory, storageKey);
         await rename(file.path, destination);
         storedPaths.push(destination);
+        await this.database?.afterRollback(() => unlink(destination).catch(() => undefined));
         prepared.push({
           storageKey,
           originalName: safeOriginalName(file.originalname || basename(file.path)),

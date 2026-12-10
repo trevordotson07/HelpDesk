@@ -1,6 +1,6 @@
 {
   "name": "helpdesk-platform",
-  "version": "0.1.0-beta.1",
+  "version": "0.2.0-beta.1",
   "license": "AGPL-3.0-only",
   "private": true,
   "packageManager": "pnpm@11.25.0",
@@ -11,7 +11,11 @@
     "build": "pnpm -r build",
     "test": "pnpm --filter @helpdesk/api test",
     "test:postgres": "pnpm --filter @helpdesk/api test:postgres",
+    "test:browser": "playwright test",
     "check:uui-contrast": "node scripts/check-uui-contrast.mjs",
     "typecheck": "pnpm -r typecheck"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2"
   }
 }

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useNotifications, NotificationList } from "./NotificationCenter.js";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   Bell, CheckCircle2, ChevronDown, ChevronRight,
   Command,
@@ -15,6 +16,10 @@ import { AdminTeamsPage } from "./AdminTeamsPage.js";
 import { AdminSavedRepliesPage } from "./AdminSavedRepliesPage.js";
 import { AdminSavedViewsPage } from "./AdminSavedViewsPage.js";
 import { UserProfilePage } from "./UserProfilePage.js";
+import { ReportsPage } from "./ReportsPage.js";
+import { BulkTicketActions } from "./BulkTicketActions.js";
+import { EquipmentPage } from "./EquipmentPage.js";
+import { AdminAutomationPage } from "./AdminAutomationPage.js";
 import { FormFieldInputs } from "./FormFieldInputs.js";
 import { UuiIcon, type UuiIconName } from "./UuiIcon.js";
 import { defaultTicketFormCategories, ticketFieldValuesToPayload, type TicketFormCategory } from "./ticket-forms.js";
@@ -22,6 +27,13 @@ import { defaultSavedViews, priorityKeyForTicket, type SavedView, type SavedView
 import { brandAccentStyles } from "./brand-accent.js";
 
 type Workspace = "Requester" | "Agent" | "Admin";
+function readScreenRoute(): { workspace: Workspace; page: string } | null {
+  const params = new URLSearchParams(window.location.search);
+  const raw = params.get("workspace")?.toLowerCase();
+  const workspace = raw === "requester" ? "Requester" : raw === "agent" ? "Agent" : raw === "admin" ? "Admin" : null;
+  const page = params.get("page");
+  return workspace && page ? { workspace, page } : null;
+}
 type SavedBrowserAccount = Pick<SignedInUser, "id" | "email" | "displayName">;
 type AppSearchResult = { id: string; kind: "Ticket" | "Page" | "Action"; label: string; detail: string; workspace?: Workspace; ticket?: Ticket; action?: string; savedViewId?: string };
 type Priority = "Urgent" | "High" | "Normal" | "Low";
@@ -185,20 +197,6 @@ const requesterPreviewDashboard: DashboardOverview = {
   teams: [],
 };
 
-const activityVerbs: Record<string, string> = {
-  ticket_created: "created a ticket",
-  ticket_status_changed: "changed the ticket status",
-  ticket_details_changed: "updated ticket details",
-  attachment_added: "added an attachment",
-  ticket_followers_changed: "updated ticket followers",
-  ticket_claimed: "claimed the ticket",
-  ticket_assignment_changed: "updated the assignment",
-  reply_added: "replied to the ticket",
-  internal_note_added: "added an internal note",
-  ticket_reopened: "reopened the ticket",
-  ticket_auto_closed: "closed the ticket",
-};
-
 function dashboardMetrics(overview: DashboardOverview, workspace: Workspace) {
   if (workspace === "Requester") {
     return [
@@ -309,17 +307,17 @@ const startingTickets: Ticket[] = [
 
 const navByWorkspace: Record<Workspace, { title: string; links: { label: string; icon: UuiIconName }[] }[]> = {
   Requester: [
-    { title: "MY WORK", links: [{ label: "My requests", icon: "ticket" }, { label: "Following", icon: "users" }] },
+    { title: "MY WORK", links: [{ label: "My requests", icon: "ticket" }, { label: "Following", icon: "users" }, { label: "Equipment", icon: "layers" }] },
     { title: "MY TOOLS", links: [{ label: "My profile", icon: "users" }] },
   ],
   Agent: [
     { title: "FAVORITES", links: [{ label: "Overview", icon: "home" }, { label: "Assigned to me", icon: "userCheck" }, { label: "Unassigned team", icon: "inbox" }, { label: "Waiting on requester", icon: "clock" }] },
-    { title: "WORKSPACE", links: [{ label: "All team tickets", icon: "layers" }] },
+    { title: "WORKSPACE", links: [{ label: "All team tickets", icon: "layers" }, { label: "Equipment", icon: "layers" }, { label: "Reports", icon: "layers" }] },
     { title: "MY TOOLS", links: [{ label: "Saved views", icon: "layers" }, { label: "My saved replies", icon: "mail" }, { label: "My profile", icon: "users" }] },
   ],
   Admin: [
-    { title: "OVERVIEW", links: [{ label: "Overview", icon: "home" }, { label: "All tickets", icon: "inbox" }] },
-    { title: "ADMINISTRATION", links: [{ label: "People & roles", icon: "users" }, { label: "Roles & permissions", icon: "userCheck" }, { label: "Teams & routing", icon: "building" }, { label: "Forms & categories", icon: "fileAttachment" }, { label: "Saved views", icon: "layers" }, { label: "Saved replies", icon: "mail" }, { label: "Settings", icon: "settings" }] },
+    { title: "OVERVIEW", links: [{ label: "Overview", icon: "home" }, { label: "All tickets", icon: "inbox" }, { label: "Equipment", icon: "layers" }, { label: "Reports", icon: "layers" }] },
+    { title: "ADMINISTRATION", links: [{ label: "People & roles", icon: "users" }, { label: "Roles & permissions", icon: "userCheck" }, { label: "Teams & routing", icon: "building" }, { label: "Forms & categories", icon: "fileAttachment" }, { label: "Automation", icon: "settings" }, { label: "Saved views", icon: "layers" }, { label: "Saved replies", icon: "mail" }, { label: "Settings", icon: "settings" }] },
     { title: "MY TOOLS", links: [{ label: "My saved replies", icon: "mail" }, { label: "My profile", icon: "users" }] },
   ],
 };
@@ -356,6 +354,7 @@ function StatusLabel({ status }: { status: TicketStatus }) {
 function App() {
   const [authView, setAuthView] = useState<AuthView>("loading");
   const [setupAvailable, setSetupAvailable] = useState(false);
+  const oauthResultFromUrl = useRef<string | null>(new URLSearchParams(window.location.search).get("oauth"));
   const invitationFromUrl = useRef<string | null>(new URLSearchParams(window.location.search).get("invitation"));
   const passwordResetFromUrl = useRef<string | null>(new URLSearchParams(window.location.search).get("passwordReset"));
   const [invitationToken, setInvitationToken] = useState<string | null>(null);
@@ -379,6 +378,8 @@ function App() {
   const [tickets, setTickets] = useState(startingTickets);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const [ticketDataError, setTicketDataError] = useState("");
+  const [ticketReload, setTicketReload] = useState(0);
+  const ticketScopeKey = useRef("");
   const [isTicketListLoading, setIsTicketListLoading] = useState(false);
   const [dashboardData, setDashboardData] = useState<DashboardOverview | null>(null);
   const [dashboardError, setDashboardError] = useState("");
@@ -388,16 +389,20 @@ function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [globalSearchTickets, setGlobalSearchTickets] = useState<{ ticket: Ticket; workspace: Workspace }[]>([]);
   const [isGlobalSearchLoading, setIsGlobalSearchLoading] = useState(false);
+  const [globalSearchError, setGlobalSearchError] = useState("");
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(readSidebarCollapsed);
   const [savedAccounts, setSavedAccounts] = useState<SavedBrowserAccount[]>(readSavedAccounts);
   const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
   const [accountSwitcherError, setAccountSwitcherError] = useState("");
   const [authNotice, setAuthNotice] = useState("");
+  const [accountMethodNotice, setAccountMethodNotice] = useState("");
+  const [initialMfaStage, setInitialMfaStage] = useState<"verify" | "enroll" | null>(null);
+  const handleInitialMfaHandled = useCallback(() => setInitialMfaStage(null), []);
   const [isAccountActionBusy, setIsAccountActionBusy] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [volumeRange, setVolumeRange] = useState<7 | 30>(30);
   const [selectedTicketIds, setSelectedTicketIds] = useState<string[]>([]);
-  const [lastSeenActivityAt, setLastSeenActivityAt] = useState(0);
+  const [bulkResult, setBulkResult] = useState("");
   const [ticketPage, setTicketPage] = useState(1);
   const [isNewTicketOpen, setIsNewTicketOpen] = useState(false);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
@@ -411,8 +416,13 @@ function App() {
   const [customFieldValues, setCustomFieldValues] = useState<Record<string, string>>({});
   const [ticketFormError, setTicketFormError] = useState("");
   const [isCreatingTicket, setIsCreatingTicket] = useState(false);
+  const notificationAccountRef = useRef(currentUser?.id);
+  notificationAccountRef.current = currentUser?.id;
   const searchRef = useRef<HTMLInputElement>(null);
   const dashboardScopeKey = useRef("");
+  const routeReady = useRef(false);
+  const linkedTicketRef = useRef<{ ticket: Ticket; workspace: Workspace } | null>(null);
+  const pendingTicketLinkRef = useRef(new URLSearchParams(window.location.search).get("ticket"));
   const isApplePlatform = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
   const searchShortcutModifier = isApplePlatform ? "⌘" : "Ctrl";
 
@@ -499,18 +509,6 @@ function App() {
   }, [currentUser?.id]);
 
   useEffect(() => {
-    if (!currentUser) {
-      setLastSeenActivityAt(0);
-      return;
-    }
-    let value = 0;
-    try { value = Number(window.localStorage.getItem(`helpdesk.notifications-seen.${currentUser.id}`) ?? 0); } catch { /* Storage can be disabled by the browser. */ }
-    const baseline = Number.isFinite(value) && value > 0 ? value : Date.now();
-    setLastSeenActivityAt(baseline);
-    try { window.localStorage.setItem(`helpdesk.notifications-seen.${currentUser.id}`, String(baseline)); } catch { /* Storage can be disabled by the browser. */ }
-  }, [currentUser?.id]);
-
-  useEffect(() => {
     if (!brandingLoaded) return;
     const preference = currentUser?.themePreference ?? previewThemePreference;
     const theme = resolveTheme(preference, branding.defaultTheme, systemDarkMode);
@@ -566,12 +564,36 @@ function App() {
           return;
         }
 
+        const oauthResult = oauthResultFromUrl.current;
+        if (oauthResult) {
+          oauthResultFromUrl.current = null;
+          const cleanedUrl = new URL(window.location.href);
+          cleanedUrl.searchParams.delete("oauth");
+          window.history.replaceState(window.history.state, "", `${cleanedUrl.pathname}${cleanedUrl.search}${cleanedUrl.hash}`);
+          if (oauthResult === "mfa-verify" || oauthResult === "mfa-enroll") {
+            setInitialMfaStage(oauthResult === "mfa-verify" ? "verify" : "enroll");
+            setAuthView("sign-in");
+            return;
+          }
+          if (oauthResult === "failed") {
+            setAuthNotice("Sign-in or account linking could not be completed. If you already have an account, sign in with it and try connecting the provider again from My profile.");
+            setAccountMethodNotice("The sign-in method could not be connected. Try again, or choose a different provider account.");
+          }
+          if (oauthResult === "linked") {
+            setAccountMethodNotice("Sign-in method connected. You can now use it to sign in to this account.");
+          }
+        }
+
         const userResponse = await fetch("/api/auth/me", { credentials: "same-origin" });
         if (userResponse.ok) {
           const result = await userResponse.json() as { user: SignedInUser };
           if (!active) return;
           // Restoring an active session must not silently opt the account back into quick switching.
-          acceptUser(result.user, false);
+          if (oauthResult === "login") acceptUser(result.user, true, true);
+          else {
+            acceptUser(result.user, false);
+            if (oauthResult === "linked" || oauthResult === "failed") setActiveNav("My profile");
+          }
         } else if (userResponse.status === 401) {
           setAuthView("sign-in");
         } else {
@@ -612,7 +634,11 @@ function App() {
     let active = true;
     setIsTicketListLoading(true);
     setTicketDataError("");
-    setTickets([]);
+    const nextScopeKey = `${currentUser.id}:${workspace}`;
+    if (ticketScopeKey.current !== nextScopeKey) {
+      ticketScopeKey.current = nextScopeKey;
+      setTickets([]);
+    }
 
     fetch(`/api/tickets?workspace=${workspace.toLowerCase()}`, { credentials: "same-origin" })
       .then(async (response) => {
@@ -625,7 +651,11 @@ function App() {
         }
         if (!response.ok) throw new Error("Tickets could not be loaded. Check your access and database connection.");
         const payload = await response.json() as { tickets: ApiTicket[] };
-        if (active) setTickets(payload.tickets.map(fromApiTicket));
+        if (active) {
+          const loaded = payload.tickets.map(fromApiTicket);
+          const linked = linkedTicketRef.current;
+          setTickets(linked?.workspace === workspace && !loaded.some((ticket) => ticket.apiId === linked.ticket.apiId) ? [linked.ticket, ...loaded] : loaded);
+        }
       })
       .catch((error: unknown) => {
         if (!active) return;
@@ -636,7 +666,7 @@ function App() {
       });
 
     return () => { active = false; };
-  }, [authView, currentUser, workspace]);
+  }, [authView, currentUser, workspace, ticketReload]);
 
   useEffect(() => {
     if (!currentUser || authView !== "workspace") return;
@@ -651,31 +681,49 @@ function App() {
 
   useEffect(() => {
     const ticketId = new URLSearchParams(window.location.search).get("ticket");
-    if (!ticketId || !currentUser || authView !== "workspace" || workspace !== "Requester") return;
-    const url = new URL(window.location.href);
-    url.searchParams.delete("ticket");
-    window.history.replaceState({}, "", url);
+    if (!ticketId || !currentUser || authView !== "workspace") return;
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ticketId)) return;
     let active = true;
-    fetch(`/api/tickets/${encodeURIComponent(ticketId)}?workspace=requester`, { credentials: "same-origin" })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("That ticket is not available in your requester account.");
+    const route = readScreenRoute();
+    const choices: Array<Workspace | undefined> = [route?.workspace, "Admin", "Agent", "Requester"];
+    const scopes: Workspace[] = choices.filter((candidate, index, all): candidate is Workspace => candidate !== undefined && all.indexOf(candidate) === index && userCanUseWorkspace(currentUser, candidate));
+    void (async () => {
+      for (const scope of scopes) {
+        const response = await fetch(`/api/tickets/${encodeURIComponent(ticketId)}?workspace=${scope.toLowerCase()}`, { credentials: "same-origin" });
+        if (response.status === 403 || response.status === 404) continue;
+        if (!response.ok) throw new Error("The linked ticket could not be loaded. Try again.");
         const payload = await response.json() as { ticket: ApiTicket };
-        return fromApiTicket(payload.ticket);
-      })
-      .then((ticket) => {
+        return { ticket: fromApiTicket(payload.ticket), scope };
+      }
+      throw new Error("That ticket is unavailable to your account.");
+    })().then(({ ticket, scope }) => {
         if (!active) return;
+        linkedTicketRef.current = { ticket, workspace: scope };
+        pendingTicketLinkRef.current = null;
+        setWorkspace(scope);
         setTickets((current) => current.some((item) => item.apiId === ticket.apiId)
           ? current.map((item) => item.apiId === ticket.apiId ? ticket : item)
           : [ticket, ...current]);
-        setActiveNav("My requests");
+        setActiveNav(scope === "Requester" ? "My requests" : scope === "Admin" ? "All tickets" : "All team tickets");
         setSelectedTicketId(ticket.id);
       })
       .catch((error: unknown) => {
         if (active) setTicketDataError(error instanceof Error ? error.message : "The linked ticket is unavailable.");
       });
     return () => { active = false; };
-  }, [authView, currentUser, workspace]);
+  }, [authView, currentUser?.id]);
+
+  useEffect(() => {
+    if (authView !== "workspace" || !routeReady.current) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("workspace",workspace.toLowerCase());
+    url.searchParams.set("page",activeNav);
+    if(selectedTicketId) {
+      const ticket=tickets.find((item)=>item.id===selectedTicketId);
+      if(ticket?.apiId)url.searchParams.set("ticket",ticket.apiId);
+    } else if (!pendingTicketLinkRef.current) url.searchParams.delete("ticket");
+    window.history.replaceState({}, "", url);
+  }, [authView, workspace, activeNav, selectedTicketId, tickets]);
 
   useEffect(() => {
     if (!currentUser || authView !== "workspace") {
@@ -704,7 +752,10 @@ function App() {
         }
         if (!response.ok) throw new Error("The overview could not be loaded. Check your access and database connection.");
         const payload = await response.json() as DashboardOverview;
-        if (active) setDashboardData(payload);
+        if (active) {
+          setDashboardData(payload);
+          setDashboardError("");
+        }
       })
       .catch((error: unknown) => {
         if (!active) return;
@@ -736,6 +787,7 @@ function App() {
     setIsMobileNavOpen(false);
     if (explicitSignIn) setSavedAccountSuppressed(user.id, false);
     setCurrentUser(user);
+    linkedTicketRef.current=null;
     setAuthNotice("");
     setPreviewThemePreference("organization");
     if (user.mustChangePassword) {
@@ -755,12 +807,16 @@ function App() {
     if (userCanUseWorkspace(user, "Requester")) allowed.push("Requester");
     if (userCanUseWorkspace(user, "Agent")) allowed.push("Agent");
     if (userCanUseWorkspace(user, "Admin")) allowed.push("Admin");
-    const hasTicketLink = Boolean(new URLSearchParams(window.location.search).get("ticket"));
-    const initialWorkspace = hasTicketLink && allowed.includes("Requester")
-      ? "Requester"
+    const route = readScreenRoute();
+    const initialWorkspace = route && allowed.includes(route.workspace) ? route.workspace
       : allowed.includes("Admin") ? "Admin" : allowed.includes("Agent") ? "Agent" : "Requester";
+    const restrictedPagePermissions:Record<string,string|string[]> = {"People & roles":"admin.people","Roles & permissions":"admin.roles","Teams & routing":"admin.teams","Forms & categories":"admin.forms",Automation:"admin.settings","Saved replies":"admin.saved_replies",Settings:["admin.settings","admin.branding"]};
+    const routePermission=route ? restrictedPagePermissions[route.page] : undefined;
+    const routeAllowed=!routePermission || (Array.isArray(routePermission) ? routePermission.some((permission)=>userHasPermission(user,permission)) : userHasPermission(user,routePermission));
+    const routePage = routeAllowed && route?.workspace === initialWorkspace && navByWorkspace[initialWorkspace].some((group) => group.links.some((link) => link.label === route.page)) ? route.page : null;
     setWorkspace(initialWorkspace);
-    setActiveNav(initialWorkspace === "Requester" ? "My requests" : "Overview");
+    setActiveNav(routePage ?? (initialWorkspace === "Requester" ? "My requests" : "Overview"));
+    routeReady.current = true;
     setAuthView("workspace");
   }
 
@@ -856,8 +912,9 @@ function App() {
   const volumeLabels = chartVolume.filter((_, index, days) => [0, Math.round((days.length - 1) / 4), Math.round((days.length - 1) / 2), Math.round((days.length - 1) * 3 / 4), days.length - 1].includes(index));
   const priorityMaximum = Math.max(1, ...((overview?.priorities ?? []).map((item) => item.count)));
   const hasVolume = chartVolume.some((day) => day.created > 0 || day.resolved > 0);
-  const railActivity = currentUser ? dashboardData?.activity ?? [] : workspace === "Requester" ? requesterPreviewDashboard.activity : previewDashboard.activity;
-  const hasNewNotifications = Boolean(currentUser && railActivity.some((item) => new Date(item.createdAt).getTime() > lastSeenActivityAt));
+
+  const notifications = useNotifications(currentUser?.id, workspace);
+  const hasNewNotifications = notifications.items.some(item => !item.readAt);
   const selectedThemePreference = currentUser?.themePreference ?? previewThemePreference;
   const brandAccentStyle = brandAccentStyles(branding.brandColor);
   const adminPermissionByLink: Record<string, string | string[]> = {
@@ -865,6 +922,7 @@ function App() {
     "Roles & permissions": "admin.roles",
     "Teams & routing": "admin.teams",
     "Forms & categories": "admin.forms",
+    Automation: "admin.settings",
     "Saved replies": "admin.saved_replies",
     "My saved replies": "tickets.reply",
     Settings: ["admin.settings", "admin.branding"],
@@ -897,14 +955,18 @@ function App() {
     if (!currentUser || !searchOpen || term.length < 2) {
       setGlobalSearchTickets([]);
       setIsGlobalSearchLoading(false);
+      setGlobalSearchError("");
       return;
     }
     let active = true;
+    const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setIsGlobalSearchLoading(true);
+      setGlobalSearchError("");
       const scopes = (["Requester", "Agent", "Admin"] as const).filter((candidate) => userCanUseWorkspace(currentUser, candidate));
       void Promise.all(scopes.map(async (scope) => {
-        const response = await fetch(`/api/tickets?workspace=${scope.toLowerCase()}`, { credentials: "same-origin" });
+        const params = new URLSearchParams({ workspace: scope.toLowerCase(), q: term });
+        const response = await fetch(`/api/tickets/search?${params.toString()}`, { credentials: "same-origin", signal: controller.signal });
         if (!response.ok) throw new Error("Ticket search is unavailable.");
         const payload = await response.json() as { tickets: ApiTicket[] };
         return payload.tickets.map((ticket) => ({ ticket: fromApiTicket(ticket), workspace: scope }));
@@ -915,13 +977,16 @@ function App() {
           setGlobalSearchTickets([...unique.values()]);
         }
       }).catch(() => {
-        if (active) setGlobalSearchTickets([]);
+        if (active && !controller.signal.aborted) {
+          setGlobalSearchTickets([]);
+          setGlobalSearchError("Ticket search is unavailable. Try again in a moment.");
+        }
       }).finally(() => {
         if (active) setIsGlobalSearchLoading(false);
       });
     }, 180);
-    return () => { active = false; window.clearTimeout(timer); };
-  }, [currentUser?.id, query, searchOpen]);
+    return () => { active = false; window.clearTimeout(timer); controller.abort(); };
+  }, [currentUser, query, searchOpen]);
 
   useEffect(() => {
     if (!searchOpen) return;
@@ -955,7 +1020,6 @@ function App() {
     ...workspaceChoices.filter((scope) => scope !== workspace).map((scope) => ({ id: `action-workspace-${scope}`, kind: "Action" as const, label: `Switch to ${scope} workspace`, detail: "Change workspace", workspace: scope, action: "workspace" })),
   ].filter((item) => `${item.label} ${item.detail}`.toLowerCase().includes(normalizedSearch)).slice(0, 4) : [];
   const matchingTickets: AppSearchResult[] = normalizedSearch.length >= 2 ? globalSearchTickets
-    .filter(({ ticket }) => [ticket.id, ticket.subject, ticket.requester, ticket.team, ticket.category].some((field) => field.toLowerCase().includes(normalizedSearch)))
     .slice(0, 6)
     .map(({ ticket, workspace: scope }) => ({ id: `ticket-${scope}-${ticket.id}`, kind: "Ticket", label: `${ticket.id} · ${ticket.subject}`, detail: `${ticket.requester} · ${scope} workspace`, workspace: scope, ticket })) : [];
   const appSearchResults = [...matchingActions, ...matchingPages, ...matchingTickets];
@@ -1014,6 +1078,8 @@ function App() {
       return;
     }
     setCurrentUser(null);
+    linkedTicketRef.current=null;
+    pendingTicketLinkRef.current=null;
     setSelectedTicketId(null);
     setAuthNotice(signInNotice ?? "");
     setAuthView("sign-in");
@@ -1029,6 +1095,7 @@ function App() {
     setWorkspace(nextWorkspace);
     setSelectedTicketId(null);
     setSelectedTicketIds([]);
+    setBulkResult("");
     setIsNotificationsOpen(false);
     setActiveNav(nextWorkspace === "Requester" ? "My requests" : "Overview");
     setIsMobileNavOpen(false);
@@ -1276,17 +1343,11 @@ function App() {
       setIsNotificationsOpen(false);
       return;
     }
-    const newestActivity = Math.max(0, ...railActivity.map((item) => new Date(item.createdAt).getTime()));
-    const seenAt = Math.max(Date.now(), newestActivity);
-    setLastSeenActivityAt(seenAt);
-    if (currentUser) {
-      try { window.localStorage.setItem(`helpdesk.notifications-seen.${currentUser.id}`, String(seenAt)); } catch { /* Storage can be disabled by the browser. */ }
-    }
     setIsNotificationsOpen(true);
   }
 
   if (authView !== "workspace") {
-    return <AuthScreen view={authView} invitationToken={invitationToken} passwordResetToken={passwordResetToken} darkMode={darkMode} organizationName={branding.name} logoUrl={branding.logoUrl} brandColor={branding.brandColor} notice={authNotice} onToggleTheme={() => setDarkMode((value) => {
+    return <AuthScreen view={authView} invitationToken={invitationToken} passwordResetToken={passwordResetToken} darkMode={darkMode} organizationName={branding.name} logoUrl={branding.logoUrl} brandColor={branding.brandColor} notice={authNotice} initialMfaStage={initialMfaStage} onInitialMfaHandled={handleInitialMfaHandled} onToggleTheme={() => setDarkMode((value) => {
       const next = !value;
       const theme = next ? "dark" : "light";
       document.documentElement.dataset.theme = theme;
@@ -1388,7 +1449,8 @@ function App() {
                 {matchingPages.length > 0 && <div className="global-search-group"><span>Pages</span>{matchingPages.map((result) => <button key={result.id} type="button" onClick={() => selectAppSearchResult(result)}><strong>{result.label}</strong><small>{result.detail}</small></button>)}</div>}
                 {matchingTickets.length > 0 && <div className="global-search-group"><span>Tickets</span>{matchingTickets.map((result) => <button key={result.id} type="button" onClick={() => selectAppSearchResult(result)}><strong>{result.label}</strong><small>{result.detail}</small></button>)}</div>}
                 {isGlobalSearchLoading && <p className="global-search-state">Searching tickets…</p>}
-                {!isGlobalSearchLoading && appSearchResults.length === 0 && <p className="global-search-state">No matching pages, actions, or tickets.</p>}
+                {globalSearchError && <p className="global-search-state" role="alert">{globalSearchError}</p>}
+                {!isGlobalSearchLoading && !globalSearchError && appSearchResults.length === 0 && <p className="global-search-state">No matching pages, actions, or tickets.</p>}
               </div>}
             </div>
             <div className="theme-control">
@@ -1422,13 +1484,13 @@ function App() {
               attachmentNotice={attachmentNotice}
               formCategories={ticketFormCategories}
             />
-          ) : activeNav === "My profile" ? <>
-            <UserProfilePage user={currentUser} onUserUpdated={updateProfileUser} onPasswordUpdated={updateCurrentUser} />
+          ) : activeNav === "Equipment" && currentUser ? <EquipmentPage userId={currentUser.id} isAdmin={workspace === "Admin" && userHasPermission(currentUser, "admin.settings")} canFulfill={workspace !== "Requester" && userHasPermission(currentUser, "tickets.edit")} canRequest={workspace === "Requester" && userHasPermission(currentUser, "tickets.create")} /> : activeNav === "Reports" && workspace !== "Requester" ? <ReportsPage workspace={workspace} /> : activeNav === "My profile" ? <>
+            <UserProfilePage user={currentUser} notice={accountMethodNotice} onNoticeDismiss={() => setAccountMethodNotice("")} onUserUpdated={updateProfileUser} onPasswordUpdated={updateCurrentUser} />
           </> : activeNav === "Saved views" ? <>
             <AdminSavedViewsPage savedViews={savedViews} organizationSavedViews={organizationSavedViews} customSavedViews={customSavedViews} disabledOrganizationViewIds={disabledOrganizationViewIds} isPersonalized={isSavedViewsPersonalized} onSavedViewsSaved={applySavedViews} />
           </> : activeNav === "Settings" ? <>
             <AdminSettingsPage onBrandingUpdated={setBranding} organizationSavedViews={organizationSavedViews} onSavedViewsSaved={applySavedViews} canManageSettings={!currentUser || userHasPermission(currentUser, "admin.settings")} canManageBranding={!currentUser || userHasPermission(currentUser, "admin.branding")} />
-          </> : activeNav === "Forms & categories" ? <>
+          </> : activeNav === "Automation" ? <AdminAutomationPage /> : activeNav === "Forms & categories" ? <>
             <AdminFormsPage />
           </> : activeNav === "People & roles" ? <>
             <AdminPeoplePage />
@@ -1447,9 +1509,9 @@ function App() {
           </div>
 
           {isOverviewPage && <>
-            {currentUser && isDashboardLoading && <section className="dashboard-state" role="status">Loading overview…</section>}
-            {currentUser && dashboardError && !isDashboardLoading && <section className="dashboard-state dashboard-state-error" role="alert"><div><strong>Overview unavailable</strong><p>{dashboardError}</p></div><button className="quiet-button" onClick={() => setDashboardRetry((value) => value + 1)}>Try again</button></section>}
-            {overview && (!currentUser || (!isDashboardLoading && !dashboardError)) && <>
+            {currentUser && isDashboardLoading && !overview && <section className="dashboard-state" role="status">Loading overview…</section>}
+            {currentUser && dashboardError && !isDashboardLoading && <section className="dashboard-state dashboard-state-error" role="alert"><div><strong>Overview update failed</strong><p>{dashboardError}{overview ? " Showing the last available data." : ""}</p></div><button className="quiet-button" onClick={() => setDashboardRetry((value) => value + 1)}>Try again</button></section>}
+            {overview && <>
               <section className="metric-grid" aria-label="Ticket overview">
                 {overviewMetrics.map((metric) => <MetricCard key={metric.label} {...metric} />)}
               </section>
@@ -1515,13 +1577,15 @@ function App() {
 
           <section className="panel queue-panel">
             <div className="panel-heading queue-heading"><div><h2>{workspace === "Requester" ? "Your requests" : activeNav === "Overview" ? "Team queue" : pageHeading}</h2><p>{workspace === "Requester" ? "Recent activity on your IT requests" : "Tickets that may need your attention"}</p></div></div>
+            {bulkResult && <p className="bulk-ticket-result" role="status">{bulkResult}</p>}
+            {currentUser && workspace !== "Requester" && (userHasPermission(currentUser, "tickets.change_status") || userHasPermission(currentUser, "tickets.edit") || userHasPermission(currentUser, "tickets.assign")) && selectedTicketIds.length > 0 && <BulkTicketActions key={`${currentUser.id}:${workspace}`} workspace={workspace} permissions={currentUser.permissions ?? []} tickets={tickets.filter((ticket) => selectedTicketIds.includes(ticket.id))} onComplete={(ids, message) => { setBulkResult(message); setSelectedTicketIds((current) => current.filter((id) => !ids.includes(id))); if (ids.length) { setTicketReload((value) => value + 1); setDashboardRetry((value) => value + 1); } }} />}
             {ticketDataError && currentUser && <div className="ticket-data-error" role="alert">{ticketDataError}</div>}
             <div className="ticket-table-wrap">
               <table className={"ticket-table " + (workspace === "Requester" ? "ticket-table-requester" : "")}>
                 <thead><tr>{workspace !== "Requester" && <th className="checkbox-cell"><input aria-label="Select all tickets on this page" type="checkbox" checked={isPageFullySelected} ref={(input) => { if (input) input.indeterminate = selectedOnPageCount > 0 && !isPageFullySelected; }} onChange={(event) => setSelectedTicketIds((current) => event.target.checked ? [...new Set([...current, ...pageTickets.map((ticket) => ticket.id)])] : current.filter((id) => !pageTickets.some((ticket) => ticket.id === id)))} /></th>}<th>Ticket</th>{workspace !== "Requester" && <><th>Requester</th><th>Team</th></>}<th>Priority</th><th>Status</th><th>Updated</th></tr></thead>
                 <tbody>
-                  {isTicketListLoading && <tr><td colSpan={workspace === "Requester" ? 4 : 8} className="empty-state">Loading tickets…</td></tr>}
-                  {!isTicketListLoading && pageTickets.map((ticket) => (
+                  {isTicketListLoading && tickets.length === 0 && <tr><td colSpan={workspace === "Requester" ? 4 : 8} className="empty-state">Loading tickets…</td></tr>}
+                  {pageTickets.map((ticket) => (
                     <tr key={ticket.id}>
                       {workspace !== "Requester" && <td className="checkbox-cell"><input aria-label={"Select " + ticket.id} type="checkbox" checked={selectedTicketIds.includes(ticket.id)} onChange={(event) => setSelectedTicketIds((current) => event.target.checked ? [...current, ticket.id] : current.filter((id) => id !== ticket.id))} /></td>}
                       <td><div className="ticket-cell"><span className="ticket-id">{ticket.id}</span><button type="button" className="ticket-open-button" onClick={() => setSelectedTicketId(ticket.id)}>{ticket.subject}</button></div></td>
@@ -1536,8 +1600,9 @@ function App() {
               </table>
             </div>
             <div className="ticket-mobile-list" role="list" aria-label={workspace === "Requester" ? "Your requests" : "Tickets"}>
-              {isTicketListLoading ? <p className="ticket-mobile-empty" role="status">Loading tickets…</p> : visibleTickets.length === 0 ? <p className="ticket-mobile-empty">{ticketDataError ? "The queue is unavailable." : currentUser ? "No tickets in this view yet." : "No tickets match this view."}</p> : pageTickets.map((ticket) => (
+              {isTicketListLoading && tickets.length === 0 ? <p className="ticket-mobile-empty" role="status">Loading tickets…</p> : visibleTickets.length === 0 ? <p className="ticket-mobile-empty">{ticketDataError ? "The queue is unavailable." : currentUser ? "No tickets in this view yet." : "No tickets match this view."}</p> : pageTickets.map((ticket) => (
                 <article className="ticket-mobile-card" role="listitem" key={ticket.id}>
+                  {workspace !== "Requester" && <label className="mobile-ticket-selection"><input type="checkbox" checked={selectedTicketIds.includes(ticket.id)} onChange={(event) => setSelectedTicketIds((current) => event.target.checked ? [...new Set([...current, ticket.id])] : current.filter((id) => id !== ticket.id))} /> Select {ticket.id}</label>}
                   <div className="ticket-mobile-meta"><span className="ticket-id">{ticket.id}</span><span className="updated-cell">{ticket.updated}</span></div>
                   <button type="button" className="ticket-mobile-subject" onClick={() => setSelectedTicketId(ticket.id)}>{ticket.subject}</button>
                   {workspace !== "Requester" && <div className="ticket-mobile-context"><span className="ticket-mobile-requester"><span className="user-avatar table-avatar">{ticket.initials}</span>{ticket.requester}</span><span>{ticket.team}</span></div>}
@@ -1566,17 +1631,38 @@ function App() {
         </main>
       </section>
 
-      {isNotificationsOpen && <aside id="notifications-rail" className="activity-rail" aria-label="Notifications">
+      {isNotificationsOpen && <button type="button" className="notification-scrim" aria-label="Close notifications" onClick={() => setIsNotificationsOpen(false)} />}
+      {isNotificationsOpen && <aside id="notifications-rail" className="activity-rail" aria-label="Notifications" onKeyDown={(event) => { if (event.key === "Escape") setIsNotificationsOpen(false); }}>
         <section className="rail-section activity-section">
-            <div className="rail-heading"><div><h2>Notifications</h2><p>Updates from tickets in your access scope.</p></div><button className="icon-button rail-close" type="button" aria-label="Close notifications" onClick={() => setIsNotificationsOpen(false)}><X size={16} /></button></div>
-            {currentUser && isDashboardLoading ? <p className="rail-empty-state" role="status">Loading notifications…</p> : currentUser && dashboardError ? <p className="rail-empty-state">Notifications are unavailable.</p> : railActivity.length === 0 ? <p className="rail-empty-state">No recent ticket updates.</p> : <div className="activity-list">{railActivity.map((item, index) => {
-              const initials = item.actorName.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase();
-              const avatarClass = ["lavender", "mint", "sky"][index % 3];
-              return <div className="activity-item" key={item.id}>
-                <span className={"user-avatar activity-avatar avatar-" + avatarClass}>{initials}</span>
-                <div><strong>{item.actorName} {activityVerbs[item.eventKey] ?? "updated the ticket"}</strong><span>HD-{item.ticketNumber} · {item.title}</span><span>{relativeTime(item.createdAt)}</span></div>
-              </div>;
-            })}</div>}
+            <div className="rail-heading"><div><h2>Notifications</h2><p>Updates from tickets in your access scope.</p></div><button className="icon-button rail-close" type="button" aria-label="Close notifications" autoFocus onClick={() => setIsNotificationsOpen(false)}><X size={16} /></button></div>
+            <NotificationList items={notifications.items} error={notifications.error} onRead={notifications.markRead} onOpen={async (item) => {
+              if (!currentUser) return false;
+              if (item.eventKey === "equipment_approval_requested") { setActiveNav("Equipment"); setIsNotificationsOpen(false); return true; }
+              const id = item.ticketId;
+              const accountId = currentUser.id;
+              const candidates = [workspace, ...(["Requester", "Agent", "Admin"] as Workspace[]).filter(value => value !== workspace)].filter(value => userCanUseWorkspace(currentUser, value));
+              try {
+                for (const target of candidates) {
+                  const response = await fetch(`/api/tickets/${encodeURIComponent(id)}?workspace=${target.toLowerCase()}`, { credentials: "same-origin" });
+                  if (notificationAccountRef.current !== accountId) return false;
+                  if (response.status === 403 || response.status === 404) continue;
+                  if (!response.ok) throw new Error("That ticket is unavailable. Refresh and try again.");
+                  const payload = await response.json() as { ticket: ApiTicket };
+                  if (notificationAccountRef.current !== accountId) return false;
+                  const ticket = fromApiTicket(payload.ticket);
+                  changeWorkspace(target);
+                  setActiveNav(target === "Requester" ? "My requests" : "All tickets");
+                  setTickets(current => current.some(item => item.apiId === ticket.apiId) ? current.map(item => item.apiId === ticket.apiId ? ticket : item) : [ticket, ...current]);
+                  setSelectedTicketId(ticket.id);
+                  setTicketDataError("");
+                  return true;
+                }
+                throw new Error("That ticket was removed or is no longer available to your account.");
+              } catch (error) {
+                if (notificationAccountRef.current !== accountId) return false;
+                throw error;
+              }
+            }} />
         </section>
       </aside>}
 

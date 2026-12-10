@@ -729,6 +729,7 @@ function makeRepositoryForStatus(stateGroup: string, closedAt: Date | null): { r
       if (sql.includes("SELECT t.id, status.state_group, t.closed_at")) {
         return { rows: [{ id: ticketId, state_group: stateGroup, closed_at: closedAt }] };
       }
+      if (sql.includes("FROM equipment_requests")) return { rows: [] };
       if (sql.includes("SELECT id FROM ticket_statuses")) return { rows: [{ id: "active-status-id" }] };
       mutations.push(sql);
       return { rows: [] };
@@ -736,7 +737,7 @@ function makeRepositoryForStatus(stateGroup: string, closedAt: Date | null): { r
   };
   const database = {
     transaction: async <T>(callback: (transactionClient: typeof client) => Promise<T>) => callback(client),
-    query: async (sql: string) => sql.includes("FROM ticket_comments") ? { rows: [] } : { rows: [row] },
+    query: async (sql: string) => sql.includes("FROM ticket_comments") || sql.includes("FROM equipment_requests") ? { rows: [] } : { rows: [row] },
   } as unknown as DatabaseService;
   return { repository: new TicketsRepository(database), mutations };
 }

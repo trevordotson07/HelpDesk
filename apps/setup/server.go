@@ -79,6 +79,7 @@ func (s *setupServer) Handler(assets embed.FS) http.Handler {
 	mux.Handle("POST /api/runtime/launch", s.requireLocalToken(http.HandlerFunc(s.handleRuntimeLaunch)))
 	mux.Handle("POST /api/start", s.requireLocalToken(http.HandlerFunc(s.handleStart)))
 	mux.Handle("POST /api/stop", s.requireLocalToken(http.HandlerFunc(s.handleStop)))
+	mux.Handle("POST /api/backup", s.requireLocalToken(http.HandlerFunc(s.handleBackup)))
 	return s.securityHeaders(mux)
 }
 
@@ -157,6 +158,10 @@ func (s *setupServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 	offer := getRuntimeOffer(s.goos, s.goarch, s.distro)
 	config := loadInstallConfig(s.root)
 	s.mu.Lock()
+	if s.state.Phase == "starting_runtime" && runtimeStatus.Ready() {
+		s.state.Phase = "idle"
+		s.state.Message = runtimeStatus.Message
+	}
 	s.state.AppURL = config.AppBaseURL
 	s.state.Port = config.Port
 	s.state.Environment = config.EnvExists
@@ -395,15 +400,18 @@ func (s *setupServer) handleStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.mu.Lock()
-	if s.state.Phase == "building" || s.state.Phase == "checking" || s.state.Phase == "stopping" {
+	if s.state.Phase == "building" || s.state.Phase == "checking" || s.state.Phase == "stopping" || s.state.Phase == "maintenance" {
 		s.mu.Unlock()
 		writeJSON(w, http.StatusConflict, map[string]string{"message": "HelpDesk is already starting or stopping."})
 		return
 	}
+	s.state.Phase = "building"
+	s.state.Message = "Preparing the HelpDesk environment."
 	s.mu.Unlock()
 
 	setupToken, err := prepareEnvironment(s.root, validated)
 	if err != nil {
+		s.setState("error", "HelpDesk could not prepare its environment.", 0, "")
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": err.Error()})
 		return
 	}
@@ -478,7 +486,7 @@ func (s *setupServer) handleStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	if s.state.Phase == "building" || s.state.Phase == "checking" || s.state.Phase == "stopping" {
+	if s.state.Phase == "building" || s.state.Phase == "checking" || s.state.Phase == "stopping" || s.state.Phase == "maintenance" {
 		s.mu.Unlock()
 		writeJSON(w, http.StatusConflict, map[string]string{"message": "Wait for the current start or stop operation to finish."})
 		return
@@ -498,6 +506,59 @@ func (s *setupServer) handleStop(w http.ResponseWriter, r *http.Request) {
 		s.setState("stopped", "HelpDesk is stopped. Your data volumes were kept.", 0, output)
 	}()
 	writeJSON(w, http.StatusAccepted, map[string]string{"message": "HelpDesk is stopping. Your data volumes will be kept."})
+}
+
+func (s *setupServer) handleBackup(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Action  string `json:"action"`
+		Folder  string `json:"folder"`
+		Confirm bool   `json:"confirm"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&request) != nil || (request.Action != "create" && request.Action != "verify" && request.Action != "restore") || len(request.Folder) > 4096 || strings.ContainsRune(request.Folder, 0) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"message": "Check the backup action and folder."})
+		return
+	}
+	request.Folder = strings.TrimSpace(request.Folder)
+	if (request.Action == "verify" || request.Action == "restore") && request.Folder == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"message": "Enter the backup folder."})
+		return
+	}
+	if request.Action == "restore" && !request.Confirm {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"message": "Confirm that the current data will be replaced."})
+		return
+	}
+	if _, err := s.runner.LookPath("node"); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"message": "Node.js 24 is required for backup and restore. Install it on this server, then try again."})
+		return
+	}
+	s.mu.Lock()
+	if s.state.Phase == "building" || s.state.Phase == "checking" || s.state.Phase == "stopping" || s.state.Phase == "maintenance" {
+		s.mu.Unlock()
+		writeJSON(w, http.StatusConflict, map[string]string{"message": "Another setup or maintenance operation is in progress."})
+		return
+	}
+	s.state.Phase = "maintenance"
+	s.state.Message = "Running backup maintenance. Keep this setup app open."
+	s.state.Logs = ""
+	s.mu.Unlock()
+	go func() {
+		args := []string{filepath.Join("scripts", "backup.mjs"), request.Action}
+		if request.Folder != "" {
+			args = append(args, request.Folder)
+		}
+		if request.Action == "restore" {
+			args = append(args, "--replace-current-data")
+		}
+		output, err := s.runner.Run(context.Background(), s.root, "node", args...)
+		if err != nil {
+			s.setState("error", "Backup maintenance failed. Review the output below before retrying.", 0, output)
+			return
+		}
+		s.setState("maintenance_complete", "Backup maintenance completed. See the output for its folder or result.", 100, output)
+	}()
+	writeJSON(w, http.StatusAccepted, map[string]string{"message": "Backup maintenance started."})
 }
 
 func (s *setupServer) setState(phase, message string, progress int, logs string) {

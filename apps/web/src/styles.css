@@ -388,6 +388,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .conversation-heading { align-items: center; padding: 16px 16px; border-bottom: 1px solid var(--border); }
 .conversation-count { color: var(--muted); font-size: var(--uui-type-12); white-space: nowrap; }
 .ticket-activity-panel { overflow: hidden; border: 1px solid var(--border); background: var(--surface); }
+.report-filters { display: grid; grid-template-columns: repeat(5, minmax(130px, 1fr)); gap: 12px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.report-filters label { display: grid; min-width: 0; gap: 6px; color: var(--secondary); font-size: var(--uui-type-12); font-weight: 550; }
+.report-filters input, .report-filters select { min-width: 0; min-height: 40px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; }
+.report-filters input:focus-visible, .report-filters select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 900px) { .report-filters { grid-template-columns: repeat(3, minmax(130px, 1fr)); } }
+@media (max-width: 620px) { .report-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .ticket-activity-heading { align-items: center; padding: 16px 16px; border-bottom: 1px solid var(--border); }
 .ticket-activity-heading > span { color: var(--muted); font-size: var(--uui-type-12); white-space: nowrap; }
 .ticket-activity-list { display: grid; gap: 0; margin: 0; padding: 4px 16px; list-style: none; }
@@ -415,6 +421,20 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .ticket-attachments a span, .ticket-attachment-local span, .selected-attachments li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ticket-attachments small, .ticket-attachment-local small, .selected-attachments small { color: var(--muted); font-size: var(--uui-type-12); white-space: nowrap; }
 .ticket-attachments svg, .ticket-attachment-local svg { flex: 0 0 auto; color: var(--muted); }
+.ticket-attachment-item { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.ticket-attachment-preview { display: inline-flex; min-height: 34px; align-items: center; gap: 6px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--secondary); font-size: var(--uui-type-12); cursor: pointer; }
+.ticket-attachment-preview:hover { border-color: #a7c8ee; color: var(--text); }
+.attachment-preview-backdrop { z-index: 120; }
+.attachment-preview-modal { display: flex; width: min(100% - 32px, 1100px); height: min(88vh, 900px); flex-direction: column; overflow: hidden; }
+.attachment-preview-modal .modal-header { flex: 0 0 auto; }
+.attachment-preview-modal .modal-header > div { flex: 1 1 auto; min-width: 0; }
+.attachment-preview-modal .modal-header h2 { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+.attachment-preview-modal .modal-close { flex: 0 0 auto; }
+.attachment-preview-content { display: grid; min-height: 0; flex: 1; place-items: center; overflow: hidden; background: color-mix(in srgb, var(--text) 4%, var(--surface)); }
+.attachment-preview-content img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; }
+.attachment-preview-content iframe { width: 100%; height: 100%; border: 0; background: white; }
+.attachment-preview-footer { display: flex; min-height: 56px; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: var(--uui-type-12); }
+@media (max-width: 640px) { .attachment-preview-modal { width: calc(100% - 16px); height: calc(100dvh - 16px); } .attachment-preview-footer { align-items: flex-start; flex-direction: column; } }
 .internal-message { border-color: color-mix(in srgb, var(--yellow) 40%, var(--border)); background: color-mix(in srgb, var(--yellow) 8%, var(--surface)); }
 .equipment-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; margin: 12px 0 0; padding: 12px; border-radius: 8px; background: var(--surface); }
 .equipment-summary > div { min-width: 0; }
