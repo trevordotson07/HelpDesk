@@ -61,6 +61,12 @@ HelpDesk can stay on a private local network; users do not need a public domain.
 
 Windows deployment has not been tested; development has been done on macOS.
 
+## AI disclosure
+
+HelpDesk was built with extensive assistance from OpenAI Codex. Codex helped plan the architecture, write and revise the React, NestJS, and Go code, create database migrations and tests, and prepare setup and release documentation. The project owner chose the scope and product behavior, supplied UI references, and directed changes through feedback.
+
+The owner manually used the macOS-hosted app and reviewed selected account setup, ticket, attachment, agent, role, settings, equipment, report, and mobile UI flows. They reported issues and reviewed revised screens. This was hands-on product testing, not a line-by-line code review or an independent security audit. Automated checks and the release review were also performed with Codex assistance; some integrations and Windows deployment still require real-world validation.
+
 If HelpDesk is useful to your team, you can [leave a tip on Ko-fi](https://ko-fi.com/trevordotson71575) to support its development.
 
 ## License

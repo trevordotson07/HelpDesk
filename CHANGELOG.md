@@ -38,4 +38,9 @@ This file describes changes that affect people installing or using HelpDesk. Ver
 - CI covers API tests with PostgreSQL, browser journeys, a Compose smoke test, and setup app builds on Linux, macOS, and Windows. The release includes six platform packages and a SHA-256 checksum file.
 - Windows deployment has not been tested; development has been done on macOS.
 
+### AI disclosure and manual review
+
+- OpenAI Codex was used extensively for feature planning, implementation across the React UI, NestJS API, Go setup app and deployment files, tests, bug fixes, and this release's documentation. The project owner set the requirements, made product decisions, and provided UI references and feedback.
+- The owner manually tested selected flows in the macOS-hosted app, including account setup, tickets and attachments, agent actions, role and workspace limits, settings, equipment, reports, and mobile layouts, then reported issues for revision. This does not mean every release feature was manually retested or that the source received a line-by-line human audit. Automated checks and release review were performed with Codex assistance.
+
 [0.2.0-beta.1]: https://github.com/trevordotson07/HelpDesk/releases/tag/v0.2.0-beta.1
