@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { chmod, cp, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, rename, cp, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -28,6 +28,7 @@ async function loadInstallationEnvironment() {
   return contents;
 }
 
+const statusRoot = process.env.BACKUP_STATUS_DIR || "/var/lib/helpdesk/backup-status";
 const installationEnvironment = await loadInstallationEnvironment();
 
 function positiveInteger(value, fallback, maximum, allowZero = false) {
@@ -77,7 +78,7 @@ async function createBackup() {
     await chmod(destination, 0o700);
     if (!manifest["database.dump"] || !manifest[".env"]) throw new Error("Scheduled backup is incomplete.");
     console.info(`Backup completed and verified: ${timestamp}`);
-    await removeExpiredBackups();
+    return Object.values(manifest).length;
   } catch (error) {
     await rm(destination, { recursive: true, force: true });
     throw error;
@@ -96,8 +97,20 @@ async function removeExpiredBackups() {
 }
 
 await mkdir(backupRoot, { recursive: true, mode: 0o700 });
-while (true) {
-  try { await createBackup(); }
-  catch (error) { console.error(`Scheduled backup failed: ${error instanceof Error ? error.message : "unknown error"}`); }
-  await delay(intervalHours * 60 * 60 * 1000);
+const started = Date.now();
+let result;
+try {
+  const files = await createBackup();
+  result = { status: "ok", files, latestSnapshotAt: new Date().toISOString() };
+  await removeExpiredBackups().catch(() => console.error("Backup retention cleanup failed."));
+} catch (error) {
+  console.error("Scheduled backup failed", error);
+  const previous = await readFile(join(statusRoot, ".last-result.json"), "utf8").then(JSON.parse).catch(() => null);
+  result = { status: "failed", latestSnapshotAt: previous?.latestSnapshotAt ?? null };
 }
+const pending = join(statusRoot, ".pending");
+await writeFile(pending, JSON.stringify({ ...result, durationMs: Date.now() - started,
+  checkedAt: new Date().toISOString(), intervalHours }), { mode: 0o600 });
+await rename(pending, join(statusRoot, ".last-result.json"));
+// Compose restarts this one-shot worker after the interval, reopening the environment before dropping privileges.
+for (let hour = 0; hour < intervalHours; hour++) await delay(3600000);

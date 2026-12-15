@@ -11,10 +11,15 @@ HelpDesk is a self-hosted ticketing platform for an organization's IT team. The 
 - Collect IT requests with customizable forms, categories, priorities, and attachments.
 - Give support staff shared queues, team routing, assignment, replies, internal notes, and saved responses.
 - Manage requester, agent, administrator, and custom-role access.
+- Publish a searchable Help center with requester or staff-only articles and article suggestions while people write tickets.
+- Link related tickets, merge duplicate open requests, and save personal queue views with status, team, assignee, and overdue filters.
 - Let users sign in with local passwords or optionally connect Google, Microsoft, and Apple accounts.
 - Customize organization branding, themes, notifications, service targets, schedules, and saved views.
 - Track equipment requests, approvals, issued devices, and team reports.
-- Optionally connect directory sync, inbound email, Microsoft Teams notifications, and ticket automations.
+- Optionally connect directory sync, reviewed inbound email, Microsoft Teams notifications, and ticket automations.
+- Check database, mail delivery, backup, and mailbox polling status from the administrator settings.
+- Follow role-based tutorials and illustrated product guides available inside the app.
+- Receive administrator alerts for new GitHub releases, with optional beta and email notifications.
 - Keep ticket data and uploaded files on your server with PostgreSQL and persistent Docker volumes.
 
 ## Screenshots
@@ -52,6 +57,7 @@ HelpDesk can stay on a private local network; users do not need a public domain.
 - [Configure Google, Microsoft, and Apple sign-in](docs/EXTERNAL_SIGN_IN.md)
 - [Connect LDAP or Active Directory](docs/DIRECTORY_SYNC.md)
 - [Configure inbound email](docs/INBOUND_EMAIL.md)
+- [Help center and ticket queue features](docs/FEATURES.md)
 - [Configure Microsoft Teams notifications](docs/TEAMS_NOTIFICATIONS.md)
 - [Nginx Proxy Manager and HTTPS](docs/NGINX_PROXY_MANAGER.md)
 - [Back up and restore tickets and attachments](docs/BACKUP_RESTORE.md)

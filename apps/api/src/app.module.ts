@@ -1,6 +1,8 @@
 import { Module } from "@nestjs/common";
 import { APP_GUARD } from "@nestjs/core";
 import { minutes, ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
+import { TutorialsModule } from "./tutorials/tutorials.module.js";
+import { UpdatesModule } from "./updates/updates.module.js";
 import { AuthModule } from "./auth/auth.module.js";
 import { accountEmail, accountEmailAndIp } from "./auth/account-email.js";
 import { HealthModule } from "./health/health.module.js";
@@ -10,6 +12,7 @@ import { FormsModule } from "./forms/forms.module.js";
 import { DashboardModule } from "./dashboard/dashboard.module.js";
 import { AppearanceModule } from "./appearance/appearance.module.js";
 import { TeamsModule } from "./teams/teams.module.js";
+import { KnowledgeModule } from "./knowledge/knowledge.module.js";
 
 @Module({
   imports: [
@@ -44,6 +47,9 @@ import { TeamsModule } from "./teams/teams.module.js";
     DashboardModule,
     AppearanceModule,
     TeamsModule,
+    KnowledgeModule,
+    UpdatesModule,
+    TutorialsModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

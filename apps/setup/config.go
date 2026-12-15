@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -11,6 +12,56 @@ import (
 	"strconv"
 	"strings"
 )
+
+type mailboxRequest struct {
+	Provider string `json:"provider"`
+	Host string `json:"host"`
+	Port int `json:"port"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+	TenantID string `json:"tenantId"`
+	ClientID string `json:"clientId"`
+	ClientSecret string `json:"clientSecret"`
+	Mailbox string `json:"mailbox"`
+}
+
+func saveMailboxEnvironment(root string, request mailboxRequest) error {
+	if request.Provider != "" && request.Provider != "gmail" && request.Provider != "imap" && request.Provider != "microsoft_graph" { return errors.New("choose a supported mailbox provider") }
+	if request.Provider == "gmail" || request.Provider == "imap" {
+		if request.Provider == "imap" && (strings.TrimSpace(request.Host) == "" || strings.ContainsAny(request.Host, " /\\\r\n")) { return errors.New("enter a valid IMAP hostname") }
+		if request.Port < 1 || request.Port > 65535 || strings.TrimSpace(request.Username) == "" || request.Password == "" { return errors.New("enter the IMAP port, username, and app password") }
+	}
+	if request.Provider == "microsoft_graph" {
+		if strings.TrimSpace(request.TenantID) == "" || strings.TrimSpace(request.ClientID) == "" || request.ClientSecret == "" || !strings.Contains(request.Mailbox, "@") { return errors.New("enter the Microsoft tenant, app registration, client secret, and mailbox") }
+	}
+	for _, value := range []string{request.Host,request.Username,request.Password,request.TenantID,request.ClientID,request.ClientSecret,request.Mailbox} {
+		if strings.ContainsAny(value,"\r\n") { return errors.New("mailbox settings cannot contain line breaks") }
+	}
+	path := filepath.Join(root, ".env")
+	if request.Provider == "gmail" {
+		request.Password = strings.ReplaceAll(request.Password, " ", "")
+	}
+	content, err := os.ReadFile(path)
+	if err != nil { return fmt.Errorf("prepare HelpDesk before configuring incoming mail: %w", err) }
+	values := parseEnv(string(content))
+	updates := map[string]string{
+		"INBOUND_MAIL_PROVIDER":request.Provider,
+		"INBOUND_IMAP_HOST":strings.TrimSpace(request.Host),
+		"INBOUND_IMAP_PORT":strconv.Itoa(request.Port),
+		"INBOUND_IMAP_USERNAME":strings.TrimSpace(request.Username),
+		"INBOUND_IMAP_PASSWORD":"",
+		"INBOUND_IMAP_PASSWORD_BASE64":base64.StdEncoding.EncodeToString([]byte(request.Password)),
+		"INBOUND_GRAPH_TENANT_ID":strings.TrimSpace(request.TenantID),
+		"INBOUND_GRAPH_CLIENT_ID":strings.TrimSpace(request.ClientID),
+		"INBOUND_GRAPH_CLIENT_SECRET":"",
+		"INBOUND_GRAPH_CLIENT_SECRET_BASE64":base64.StdEncoding.EncodeToString([]byte(request.ClientSecret)),
+		"INBOUND_GRAPH_MAILBOX":strings.TrimSpace(request.Mailbox),
+	}
+	for _, key := range []string{"INBOUND_MAIL_PROVIDER","INBOUND_IMAP_HOST","INBOUND_IMAP_PORT","INBOUND_IMAP_USERNAME","INBOUND_IMAP_PASSWORD","INBOUND_IMAP_PASSWORD_BASE64","INBOUND_GRAPH_TENANT_ID","INBOUND_GRAPH_CLIENT_ID","INBOUND_GRAPH_CLIENT_SECRET","INBOUND_GRAPH_CLIENT_SECRET_BASE64","INBOUND_GRAPH_MAILBOX"} {
+		content,values = setEnvValue(content,values,key,updates[key])
+	}
+	return writePrivateFile(path,content)
+}
 
 type startRequest struct {
 	Port       int    `json:"port"`

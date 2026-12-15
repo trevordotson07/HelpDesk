@@ -2,6 +2,9 @@ import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
 import { CalendarDays, Check, Clock3, Globe2, Mail, Plus, Save, Server, ShieldCheck, Target, Trash2, X } from "lucide-react";
 import { AdminBrandingCard, type OrganizationBranding } from "./AdminBrandingCard.js";
 import { AdminOrganizationSavedViewsSettings } from "./AdminSavedViewsPage.js";
+import { UpdatesCard } from "./UpdatesCard.js";
+import { OperationsCard } from "./OperationsCard.js";
+import { InboundMailboxCard } from "./InboundMailboxCard.js";
 import { TeamsNotificationsCard } from "./TeamsNotificationsCard.js";
 import { NotificationDeliveriesCard } from "./NotificationDeliveriesCard.js";
 import type { SavedView, SavedViewsResponse } from "./saved-views.js";
@@ -220,6 +223,27 @@ export function AdminSettingsPage({
     return () => { active = false; };
   }, [canManageSettings]);
 
+  const [settingQuery, setSettingQuery] = useState("");
+  const matches = [
+    ["branding", "Branding", "logo appearance theme color"],
+    ["email", "Email", "smtp alerts notifications"],
+    ["teams", "Teams alerts", "microsoft webhook"],
+    ["account", "Account access", "signup domain invitations"],
+    ["mfa", "Security", "mfa authentication"],
+    ["closure", "Ticket closure", "auto close resolved cancelled"],
+    ["targets", "Service targets", "sla response resolution"],
+    ["schedule", "Business schedule", "hours holidays timezone"],
+    ["retention", "Data retention", "storage delete files"],
+    ["saved-views", "Saved views", "sidebar shortcuts"],
+    ["deliveries", "Deliveries", "failed email retry"],
+    ["updates", "Updates", "version release github upgrade"],
+    ["operations", "Operations", "backup server health"],
+    ["inbound-mail", "Incoming mailbox", "imap graph review"]
+  ].filter(([key, label, keywords]) =>
+    (key === "branding" ? canManageBranding : canManageSettings) &&
+    `${label} ${keywords}`.toLowerCase().includes(settingQuery.trim().toLowerCase())
+  );
+
   function expandSettingsLink(event: MouseEvent<HTMLElement>) {
     if (!(event.target instanceof Element)) return;
     const link = event.target.closest<HTMLAnchorElement>(".settings-section-tabs a[href^='#settings-']");
@@ -399,20 +423,10 @@ export function AdminSettingsPage({
         </div>
       </div>
 
+      <input className="settings-search" type="search" aria-label="Find a setting" placeholder="Find a setting…" value={settingQuery} onChange={event => setSettingQuery(event.target.value)} />
       <nav className="settings-section-tabs" aria-label="Settings sections" onClick={expandSettingsLink}>
-        {canManageBranding && <a href="#settings-branding">Branding</a>}
-        {canManageSettings && <>
-          <a href="#settings-email">Email</a>
-          <a href="#settings-teams">Teams alerts</a>
-          <a href="#settings-account">Account access</a>
-          <a href="#settings-mfa">Security</a>
-          <a href="#settings-closure">Ticket closure</a>
-          <a href="#settings-targets">Service targets</a>
-          <a href="#settings-schedule">Business schedule</a>
-          <a href="#settings-retention">Data retention</a>
-          <a href="#settings-saved-views">Saved views</a>
-          <a href="#settings-deliveries">Deliveries</a>
-        </>}
+        {matches.map(([key, label]) => <a key={key} href={`#settings-${key}`}>{label}</a>)}
+        {!matches.length && <span role="status">No matching sections</span>}
       </nav>
 
       {canManageBranding && <AdminBrandingCard onBrandingUpdated={onBrandingUpdated} />}
@@ -754,6 +768,9 @@ export function AdminSettingsPage({
       {canManageSettings && !isLoading && settings && <TeamsNotificationsCard />}
 
       {canManageSettings && <AdminOrganizationSavedViewsSettings organizationSavedViews={organizationSavedViews} onSavedViewsSaved={onSavedViewsSaved} />}
+      {canManageSettings && <UpdatesCard />}
+      {canManageSettings && <OperationsCard />}
+      {canManageSettings && <InboundMailboxCard />}
       {canManageSettings && <NotificationDeliveriesCard />}
       {canManageSettings && settings && <div className="settings-save-row">
         <span><ShieldCheck size={14} /> Changes apply across the organization.</span>

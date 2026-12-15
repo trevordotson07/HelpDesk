@@ -18,12 +18,6 @@ function localDateInput(date: Date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-function csvCell(value: string | number): string {
-  const text = String(value);
-  const safe = /^[\s]*[=+@\-\t\r]/.test(text) ? "'" + text : text;
-  return '"' + safe.replace(/"/g, '""') + '"';
-}
-
 export function ReportsPage({ workspace }: { workspace: "Agent" | "Admin" }) {
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState("");
@@ -63,32 +57,17 @@ export function ReportsPage({ workspace }: { workspace: "Agent" | "Admin" }) {
     return () => controller.abort();
   }, [workspace, from, to, teamId, priority, status]);
 
-  function download() {
-    if (!report) return;
-    const rows: (string | number)[][] = [
-      ["Metric", "Value"], ["Tickets created in period", report.summary.total], ["Open tickets created in period", report.summary.open],
-      ["Tickets resolved in period", report.summary.resolved], ["Average resolution hours for tickets resolved in period", report.summary.average_hours ?? ""],
-      ["Response targets overdue", report.sla?.responseBreached ?? "Not enabled"],
-      ["Resolution targets overdue", report.sla?.resolutionBreached ?? "Not enabled"],
-      [], ["SLA results for tickets created in the selected range"],
-      ["Response target met", report.slaCompliance?.responseMet ?? "Not enabled"],
-      ["Response target breached", report.slaCompliance?.responseBreached ?? "Not enabled"],
-      ["Resolution target met", report.slaCompliance?.resolutionMet ?? "Not enabled"],
-      ["Resolution target breached", report.slaCompliance?.resolutionBreached ?? "Not enabled"],
-      [], ["Created date", "Response met", "Response breached", "Resolution met", "Resolution breached"],
-      ...(report.slaCompliance?.daily.map((day) => [day.date, day.responseMet, day.responseBreached, day.resolutionMet, day.resolutionBreached]) ?? []),
-      [], ["Team", "Total", "Open", "Unassigned"], ...report.teams.map((team) => [team.name, team.total, team.open, team.unassigned]),
-      [], ["Date", "Created", "Resolved"], ...report.volume.map((day) => [day.date, day.created, day.resolved]),
-      [], ["Ticket", "Title", "Requester", "Team", "Assignee", "Priority", "Status", "Created", "Resolved"],
-      ...report.tickets.map((ticket) => [ticket.ticketNumber, ticket.title, ticket.requester, ticket.team, ticket.assignee ?? "", ticket.priority, ticket.status, ticket.createdAt, ticket.resolvedAt ?? ""]),
-    ];
-    const url = URL.createObjectURL(new Blob(["\ufeff" + rows.map((row) => row.map(csvCell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a"); link.href = url; link.download = "helpdesk-report.csv"; link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  function download(){
+    if(!report||loading||error)return;
+    const query=new URLSearchParams({workspace:workspace.toLowerCase(),from,to,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'});
+    if(teamId)query.set('teamId',teamId);
+    if(priority)query.set('priority',priority);
+    if(status)query.set('status',status);
+    const link=document.createElement('a');link.href='/api/dashboard/reports/export?'+query;link.download='helpdesk-report.csv';link.click();
   }
 
   return <div className="reports-page">
-    <div className="page-heading-row"><div><h1>Reports</h1><p className="page-description">Review ticket volume, resolution and team workload in your workspace.</p></div><button className="quiet-button" onClick={download} disabled={!report}><Download size={16} /> Export CSV</button></div>
+    <div className="page-heading-row"><div><h1>Reports</h1><p className="page-description">Review ticket volume, resolution and team workload in your workspace.</p></div><button className="quiet-button" onClick={download} disabled={!report || loading || Boolean(error)}><Download size={16} /> Export CSV</button></div>
     <section className="report-filters" aria-label="Report filters">
       <label><span>Date from</span><input type="date" value={from} max={to > today ? today : to} onChange={(event) => setFrom(event.target.value)} /></label>
       <label><span>Date to</span><input type="date" value={to} min={from} max={today} onChange={(event) => setTo(event.target.value > today ? today : event.target.value)} /></label>
@@ -118,7 +97,7 @@ export function ReportsPage({ workspace }: { workspace: "Agent" | "Admin" }) {
         </> : <p>Service targets are not enabled.</p>}
       </section>
       <section className="panel"><div className="panel-heading"><div><h2>Ticket volume</h2><p>{report.range.from} to {report.range.to}</p></div></div><div className="reports-table-wrap" role="region" aria-label="Daily ticket volume table" tabIndex={0}><table><thead><tr><th scope="col">Date</th><th scope="col">Created</th><th scope="col">Resolved</th></tr></thead><tbody>{report.volume.map((day) => <tr key={day.date}><th scope="row">{day.date}</th><td>{day.created}</td><td>{day.resolved}</td></tr>)}</tbody></table></div></section>
-      <section className="panel"><div className="panel-heading"><div><h2>Ticket details</h2><p>{report.tickets.length}{report.ticketExportTruncated ? "+" : ""} tickets created in this period · included in the CSV export</p></div></div>{report.ticketExportTruncated && <p role="status">Showing the first 5,000 matching tickets. Narrow the filters to export a smaller set.</p>}<div className="reports-table-wrap" role="region" aria-label="Ticket details table" tabIndex={0}><table><thead><tr><th scope="col">Ticket</th><th scope="col">Requester</th><th scope="col">Team</th><th scope="col">Priority</th><th scope="col">Status</th><th scope="col">Created</th></tr></thead><tbody>{report.tickets.slice(0, 100).map((ticket) => <tr key={ticket.ticketNumber}><th scope="row">{ticket.ticketNumber} · {ticket.title}</th><td>{ticket.requester}</td><td>{ticket.team}</td><td>{ticket.priority}</td><td>{ticket.status}</td><td>{new Date(ticket.createdAt).toLocaleDateString()}</td></tr>)}</tbody></table></div>{report.tickets.length > 100 && <p>Showing the first 100 rows here. Export CSV for up to 5,000 tickets.</p>}</section>
+      <section className="panel"><div className="panel-heading"><div><h2>Ticket details</h2><p>{report.tickets.length}{report.ticketExportTruncated ? "+" : ""} tickets created in this period · included in the CSV export</p></div></div>{report.ticketExportTruncated && <p role="status">The preview is limited to 5,000 tickets. CSV export includes all matching tickets.</p>}<div className="reports-table-wrap" role="region" aria-label="Ticket details table" tabIndex={0}><table><thead><tr><th scope="col">Ticket</th><th scope="col">Requester</th><th scope="col">Team</th><th scope="col">Priority</th><th scope="col">Status</th><th scope="col">Created</th></tr></thead><tbody>{report.tickets.slice(0, 100).map((ticket) => <tr key={ticket.ticketNumber}><th scope="row">{ticket.ticketNumber} · {ticket.title}</th><td>{ticket.requester}</td><td>{ticket.team}</td><td>{ticket.priority}</td><td>{ticket.status}</td><td>{new Date(ticket.createdAt).toLocaleDateString()}</td></tr>)}</tbody></table></div>{report.tickets.length > 100 && <p>Showing the first 100 rows here. Export CSV for all matching tickets.</p>}</section>
     </>}
   </div>;
 }

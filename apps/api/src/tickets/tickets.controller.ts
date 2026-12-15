@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query, Res, StreamableFile, UploadedFiles, UseInterceptors } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, HttpCode, Param, Patch, Post, Query, Res, StreamableFile, UploadedFiles, UseInterceptors } from "@nestjs/common";
 import { createReadStream } from "node:fs";
 import { CurrentUser } from "@nestjs/authentication";
 import type { AuthUser } from "../auth/auth.types.js";
@@ -20,9 +20,26 @@ export class TicketsController {
   async list(
     @CurrentUser() user: AuthUser,
     @Query("workspace") workspace: string | undefined,
-  ): Promise<{ tickets: Awaited<ReturnType<TicketsService["list"]>> }> {
+    @Query("offset") rawOffset?: string,
+  ) {
     const selectedWorkspace = parseWorkspace(workspace ?? "requester");
-    return { tickets: await this.tickets.list(user, selectedWorkspace) };
+    const offset = Number(rawOffset ?? 0);
+    if (!Number.isSafeInteger(offset) || offset < 0) throw new BadRequestException("Invalid queue offset.");
+    const rows = await this.tickets.list(user, selectedWorkspace, 201, offset);
+    return { tickets: rows.slice(0, 200), nextOffset: rows.length > 200 ? offset + 200 : null };
+  }
+
+  @Get("page")
+  async page(@CurrentUser() user:AuthUser,@Query() query:Record<string,string|undefined>){
+    const workspace=parseWorkspace(query.workspace??'requester');
+    const limit=Number(query.limit??25), offset=Number(query.offset??0);
+    if(![6,25,50,100].includes(limit)||!Number.isSafeInteger(offset)||offset<0||offset>10000000)throw new BadRequestException('Invalid page.');
+    const split=(value?:string)=>{const parts=value?value.split(','):[];if(parts.length>100||parts.some(p=>p.length>100))throw new BadRequestException('Invalid filters.');return parts;};
+    const teams=split(query.teams);
+    if(teams.some(id=>!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)))throw new BadRequestException('Invalid team filter.');
+    return this.tickets.page(user,workspace,limit,offset,{priorities:split(query.priorities),statuses:split(query.statuses),teams,
+      assignee:['me','unassigned'].includes(query.assignee??'')?query.assignee!:'any',
+      scope:['mine','following','waiting'].includes(query.scope??'')?query.scope!:'all',overdue:query.overdue==='1'});
   }
 
   @Get("search")

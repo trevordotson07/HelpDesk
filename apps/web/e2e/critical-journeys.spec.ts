@@ -106,7 +106,7 @@ test('notification drawer keeps long ticket titles readable and allows marking r
   await page.setViewportSize({width:375,height:800});
   await page.goto('/?workspace=requester&page=My%20requests');
   await page.getByRole('button',{name:'Notifications'}).click();
-  await expect(page.getByRole('complementary',{name:'Notifications'})).toBeVisible();
+  await expect(page.getByRole('dialog',{name:'Notifications'})).toBeVisible();
   await expect(page.getByText('1 unread')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
   await page.screenshot({path:test.info().outputPath('notification-panel.png')});
@@ -132,4 +132,47 @@ test('overview stays visible while its background refresh is pending',async({pag
     await expect(page.locator('.metric-card').first()).toBeVisible();
     await expect(page.getByText('Loading overview…')).toHaveCount(0);
   } finally { release(); }
+});
+
+test('workspace tutorial can be dismissed and replayed',async({page})=>{
+  await mockApp(page,['tickets.view_own','tickets.create']);
+  const outcomes:string[]=[];
+  await page.route('**/api/tutorials',async route=>{
+    if(route.request().method()==='POST'){
+      outcomes.push(route.request().postDataJSON().outcome);
+      await route.fulfill({json:{ok:true}});
+    }else await route.fulfill({json:{version:1,guides:[{guide:'requester',outcome:null}]}});
+  });
+  await page.goto('/?workspace=requester&page=My%20requests');
+  const dialog=page.getByRole('dialog',{name:'Welcome to HelpDesk'});
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button',{name:'Start tutorial'}).click();
+  await expect(page.getByRole('dialog')).toContainText('Your workspace');
+  await page.getByRole('button',{name:'Skip',exact:true}).click();
+  await expect.poll(()=>outcomes).toContain('dismissed');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('update notice opens settings even outside the admin workspace',async({page})=>{
+  await mockApp(page,['tickets.view_team','admin.settings']);
+  await page.route('**/api/admin/updates/notifications',route=>route.fulfill({json:[{version:'0.3.0-beta.4',created_at:'2026-12-14T12:00:00Z',read_at:null}]}));
+  await page.route('**/api/admin/updates/read',route=>route.fulfill({json:{ok:true}}));
+  await page.route('**/api/admin/updates',route=>route.fulfill({json:{installedVersion:'0.3.0-beta.3',channel:'beta',automatic:true,emailEnabled:false,checkedAt:'2026-12-14T12:00:00Z',attemptedAt:null,error:null,available:true,release:{version:'0.3.0-beta.4',url:'https://github.com/trevordotson07/HelpDesk/releases/tag/v0.3.0-beta.4',publishedAt:'2026-12-14T12:00:00Z',summary:'Test release',prerelease:true}}}));
+  await page.goto('/?workspace=agent&page=Overview');
+  await page.getByRole('button',{name:'Notifications',exact:true}).click();
+  await page.getByRole('button',{name:'Version 0.3.0-beta.4 is available'}).click();
+  await expect(page.getByRole('dialog',{name:'HelpDesk updates'})).toBeVisible();
+  await expect(page.getByRole('link',{name:'View GitHub release'})).toHaveAttribute('href',/v0.3.0-beta.4/);
+  await expect(page.getByLabel('Release channel')).toHaveValue('beta');
+});
+
+test('equipment request and inventory sections remain independently navigable',async({page})=>{
+  await mockApp(page,['tickets.view_all','tickets.view_team','admin.settings','tickets.edit']);
+  await page.goto('/?workspace=admin&page=Equipment');
+  await page.getByRole('button',{name:'Inventory',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Equipment inventory'})).toBeVisible();
+  await page.getByRole('button',{name:'Requests',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Requests',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Catalog',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Available equipment'})).toBeVisible();
 });

@@ -12,6 +12,11 @@ export class SavedViewsController {
     return this.savedViews.list(user);
   }
 
+  @Get("teams")
+  teams(@CurrentUser() user: AuthUser) {
+    return this.savedViews.listTeams(user);
+  }
+
   @Put()
   @HttpCode(200)
   update(@CurrentUser() user: AuthUser, @Body() body: unknown) {

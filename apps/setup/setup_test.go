@@ -671,3 +671,15 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (function roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
 	return function(request)
 }
+
+func TestMailboxSetupStoresSecretsWithoutPlaintext(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, ".env"), []byte("APP_BASE_URL=http://localhost:8080\n"), 0o600); err != nil { t.Fatal(err) }
+	request := mailboxRequest{Provider:"gmail", Port:993, Username:"support@example.test", Password:"mail-secret-test"}
+	if err := saveMailboxEnvironment(root, request); err != nil { t.Fatal(err) }
+	content, err := os.ReadFile(filepath.Join(root, ".env"))
+	if err != nil { t.Fatal(err) }
+	if strings.Contains(string(content),request.Password) { t.Fatal("mailbox password was stored in plaintext") }
+	if !strings.Contains(string(content),"INBOUND_IMAP_PASSWORD_BASE64=") { t.Fatal("encoded password is missing") }
+	if err := saveMailboxEnvironment(root,mailboxRequest{Provider:"imap",Host:"bad\nhost",Port:993,Username:"a",Password:"b"}); err == nil { t.Fatal("line breaks in host were accepted") }
+}

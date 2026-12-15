@@ -5,9 +5,14 @@ export interface SavedViewInput {
   name: string;
   color: string;
   priorityKeys: string[];
+  statusKeys?: string[];
+  teamIds?: string[];
+  assignee?: "any" | "me" | "unassigned";
+  overdueOnly?: boolean;
 }
 
 const allowedPriorities = new Set(["urgent", "high", "normal", "low"]);
+const allowedStatuses = new Set(["new", "in_progress", "waiting_on_requester", "resolved", "closed", "cancelled"]);
 
 export const DEFAULT_SAVED_VIEWS: SavedViewInput[] = [
   { id: "saved-view-high-priority", name: "High priority", color: "#5796bf", priorityKeys: ["high", "urgent"] },
@@ -35,7 +40,25 @@ export function parseSavedViews(value: unknown): SavedViewInput[] {
     }
     const priorityKeys = [...new Set(record.priorityKeys as string[])];
     if (priorityKeys.length !== record.priorityKeys.length) throw new BadRequestException("Remove duplicate priorities from saved views.");
-    return { id, name, color: color.toLowerCase(), priorityKeys };
+    const statusKeys = record.statusKeys ?? [];
+    if (!Array.isArray(statusKeys) || statusKeys.length > allowedStatuses.size || statusKeys.some((key) => typeof key !== "string" || !allowedStatuses.has(key)) || new Set(statusKeys).size !== statusKeys.length) {
+      throw new BadRequestException("Choose valid ticket statuses without duplicates.");
+    }
+    const teamIds = record.teamIds ?? [];
+    if (!Array.isArray(teamIds) || teamIds.length > 20 || teamIds.some((teamId) => typeof teamId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(teamId)) || new Set(teamIds).size !== teamIds.length) {
+      throw new BadRequestException("Choose valid teams without duplicates.");
+    }
+    const assignee = record.assignee ?? "any";
+    if (assignee !== "any" && assignee !== "me" && assignee !== "unassigned") throw new BadRequestException("Choose a valid assignee filter.");
+    const overdueOnly = record.overdueOnly ?? false;
+    if (typeof overdueOnly !== "boolean") throw new BadRequestException("Choose whether the view includes only overdue tickets.");
+    return {
+      id, name, color: color.toLowerCase(), priorityKeys,
+      ...(record.statusKeys !== undefined ? { statusKeys: statusKeys as string[] } : {}),
+      ...(record.teamIds !== undefined ? { teamIds: teamIds as string[] } : {}),
+      ...(record.assignee !== undefined ? { assignee } : {}),
+      ...(record.overdueOnly !== undefined ? { overdueOnly } : {}),
+    };
   });
   const ids = new Set<string>();
   const names = new Set<string>();

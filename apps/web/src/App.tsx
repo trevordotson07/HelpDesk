@@ -1,5 +1,7 @@
+import { Tutorial } from "./Tutorial.js";
+import type { ReleaseNotice } from "./NotificationCenter.js";
 import { useNotifications, NotificationList } from "./NotificationCenter.js";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   Bell, CheckCircle2, ChevronDown, ChevronRight,
   Command,
@@ -8,7 +10,9 @@ import {
 } from "lucide-react";
 import { AuthScreen, type AuthView, type SignedInUser } from "./AuthScreen.js";
 import { TicketDetail, type TicketSummary } from "./TicketDetail.js";
-import { AdminSettingsPage } from "./AdminSettingsPage.js";
+import { UpdatesCard } from "./UpdatesCard.js";
+import { AdminCreateModal } from "./AdminCreateModal.js";
+const AdminSettingsPage=lazy(()=>import("./AdminSettingsPage.js").then(m=>({default:m.AdminSettingsPage})));
 import { AdminFormsPage } from "./AdminFormsPage.js";
 import { AdminPeoplePage } from "./AdminPeoplePage.js";
 import { AdminRolesPage } from "./AdminRolesPage.js";
@@ -16,10 +20,12 @@ import { AdminTeamsPage } from "./AdminTeamsPage.js";
 import { AdminSavedRepliesPage } from "./AdminSavedRepliesPage.js";
 import { AdminSavedViewsPage } from "./AdminSavedViewsPage.js";
 import { UserProfilePage } from "./UserProfilePage.js";
-import { ReportsPage } from "./ReportsPage.js";
+const ReportsPage=lazy(()=>import("./ReportsPage.js").then(m=>({default:m.ReportsPage})));
 import { BulkTicketActions } from "./BulkTicketActions.js";
-import { EquipmentPage } from "./EquipmentPage.js";
+const EquipmentPage=lazy(()=>import("./EquipmentPage.js").then(m=>({default:m.EquipmentPage})));
 import { AdminAutomationPage } from "./AdminAutomationPage.js";
+import type { HelpArticle } from "./KnowledgePage.js";
+const KnowledgePage=lazy(()=>import("./KnowledgePage.js").then(m=>({default:m.KnowledgePage})));
 import { FormFieldInputs } from "./FormFieldInputs.js";
 import { UuiIcon, type UuiIconName } from "./UuiIcon.js";
 import { defaultTicketFormCategories, ticketFieldValuesToPayload, type TicketFormCategory } from "./ticket-forms.js";
@@ -27,6 +33,24 @@ import { defaultSavedViews, priorityKeyForTicket, type SavedView, type SavedView
 import { brandAccentStyles } from "./brand-accent.js";
 
 type Workspace = "Requester" | "Agent" | "Admin";
+function KnowledgeSuggestions({ search, workspace }: { search: string; workspace: Workspace }) {
+  const [articles, setArticles] = useState<HelpArticle[]>([]);
+  useEffect(() => {
+    if (search.trim().length < 3) { setArticles([]); return; }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void fetch(`/api/knowledge?q=${encodeURIComponent(search.trim().slice(0, 200))}`, { credentials: "same-origin", signal: controller.signal })
+        .then(async (response) => response.ok ? response.json() as Promise<{ articles: HelpArticle[] }> : { articles: [] })
+        .then((result) => { if (!controller.signal.aborted) setArticles(result.articles.filter((article) => article.status === "published").slice(0, 3)); })
+        .catch(() => undefined);
+    }, 300);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [search]);
+  if (!articles.length) return null;
+  return <aside className="knowledge-suggestions" aria-label="Suggested help articles"><strong>These articles might help</strong>
+    {articles.map((article) => <a key={article.id} href={`/?workspace=${workspace.toLowerCase()}&page=Help+center&article=${encodeURIComponent(article.id)}`} target="_blank" rel="noopener noreferrer">{article.title}</a>)}
+  </aside>;
+}
 function readScreenRoute(): { workspace: Workspace; page: string } | null {
   const params = new URLSearchParams(window.location.search);
   const raw = params.get("workspace")?.toLowerCase();
@@ -151,6 +175,7 @@ type DashboardOverview = {
     responseBreached: number;
     resolutionAtRisk: number;
     resolutionBreached: number;
+    overdueTicketIds?: string[];
     attentionTickets: {
       ticketId: string;
       ticketNumber: string;
@@ -308,17 +333,17 @@ const startingTickets: Ticket[] = [
 const navByWorkspace: Record<Workspace, { title: string; links: { label: string; icon: UuiIconName }[] }[]> = {
   Requester: [
     { title: "MY WORK", links: [{ label: "My requests", icon: "ticket" }, { label: "Following", icon: "users" }, { label: "Equipment", icon: "layers" }] },
-    { title: "MY TOOLS", links: [{ label: "My profile", icon: "users" }] },
+    { title: "MY TOOLS", links: [{ label: "Help center", icon: "help" }, { label: "My profile", icon: "users" }] },
   ],
   Agent: [
     { title: "FAVORITES", links: [{ label: "Overview", icon: "home" }, { label: "Assigned to me", icon: "userCheck" }, { label: "Unassigned team", icon: "inbox" }, { label: "Waiting on requester", icon: "clock" }] },
     { title: "WORKSPACE", links: [{ label: "All team tickets", icon: "layers" }, { label: "Equipment", icon: "layers" }, { label: "Reports", icon: "layers" }] },
-    { title: "MY TOOLS", links: [{ label: "Saved views", icon: "layers" }, { label: "My saved replies", icon: "mail" }, { label: "My profile", icon: "users" }] },
+    { title: "MY TOOLS", links: [{ label: "Help center", icon: "help" }, { label: "Saved views", icon: "layers" }, { label: "My saved replies", icon: "mail" }, { label: "My profile", icon: "users" }] },
   ],
   Admin: [
     { title: "OVERVIEW", links: [{ label: "Overview", icon: "home" }, { label: "All tickets", icon: "inbox" }, { label: "Equipment", icon: "layers" }, { label: "Reports", icon: "layers" }] },
     { title: "ADMINISTRATION", links: [{ label: "People & roles", icon: "users" }, { label: "Roles & permissions", icon: "userCheck" }, { label: "Teams & routing", icon: "building" }, { label: "Forms & categories", icon: "fileAttachment" }, { label: "Automation", icon: "settings" }, { label: "Saved views", icon: "layers" }, { label: "Saved replies", icon: "mail" }, { label: "Settings", icon: "settings" }] },
-    { title: "MY TOOLS", links: [{ label: "My saved replies", icon: "mail" }, { label: "My profile", icon: "users" }] },
+    { title: "MY TOOLS", links: [{ label: "Help center", icon: "help" }, { label: "My saved replies", icon: "mail" }, { label: "My profile", icon: "users" }] },
   ],
 };
 
@@ -404,6 +429,9 @@ function App() {
   const [selectedTicketIds, setSelectedTicketIds] = useState<string[]>([]);
   const [bulkResult, setBulkResult] = useState("");
   const [ticketPage, setTicketPage] = useState(1);
+  const [queueSize, setQueueSize] = useState(25);
+  const [ticketTotal,setTicketTotal]=useState(0);
+  const [tutorialReplay, setTutorialReplay] = useState(0);
   const [isNewTicketOpen, setIsNewTicketOpen] = useState(false);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [subject, setSubject] = useState("");
@@ -418,6 +446,7 @@ function App() {
   const [isCreatingTicket, setIsCreatingTicket] = useState(false);
   const notificationAccountRef = useRef(currentUser?.id);
   notificationAccountRef.current = currentUser?.id;
+  const notificationTriggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const dashboardScopeKey = useRef("");
   const routeReady = useRef(false);
@@ -509,14 +538,14 @@ function App() {
   }, [currentUser?.id]);
 
   useEffect(() => {
-    if (!brandingLoaded) return;
+    if (!brandingLoaded || authView === "loading") return;
     const preference = currentUser?.themePreference ?? previewThemePreference;
     const theme = resolveTheme(preference, branding.defaultTheme, systemDarkMode);
     setDarkMode(theme === "dark");
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme;
     try { window.localStorage.setItem("helpdesk.theme", theme); } catch { /* Storage can be disabled by the browser. */ }
-  }, [branding.defaultTheme, brandingLoaded, currentUser?.themePreference, previewThemePreference, systemDarkMode]);
+  }, [authView, branding.defaultTheme, brandingLoaded, currentUser?.themePreference, previewThemePreference, systemDarkMode]);
 
   useEffect(() => {
     let active = true;
@@ -640,33 +669,40 @@ function App() {
       setTickets([]);
     }
 
-    fetch(`/api/tickets?workspace=${workspace.toLowerCase()}`, { credentials: "same-origin" })
+    const controller=new AbortController();
+    const limit=activeNav==="Overview"?6:queueSize;
+    const view=savedViews.find(v=>v.id===activeNav);
+    const params=new URLSearchParams({workspace:workspace.toLowerCase(),limit:String(limit),offset:String((ticketPage-1)*limit)});
+    if(view){
+      params.set("priorities",view.priorityKeys.join(","));
+      if(view.statusKeys?.length)params.set("statuses",view.statusKeys.join(","));
+      if(view.teamIds?.length)params.set("teams",view.teamIds.join(","));
+      if(view.assignee)params.set("assignee",view.assignee);
+      if(view.overdueOnly)params.set("overdue","1");
+    } else {
+      const scope=({"Assigned to me":"me","Unassigned team":"unassigned","Waiting on requester":"waiting","My requests":"mine","Following":"following"} as Record<string,string>)[activeNav];
+      if(scope==="me"||scope==="unassigned")params.set("assignee",scope);
+      else if(scope)params.set("scope",scope);
+    }
+    fetch(`/api/tickets/page?${params}`, { credentials: "same-origin",signal:controller.signal })
       .then(async (response) => {
         if (response.status === 401) {
-          if (active) {
-            setCurrentUser(null);
-            setAuthView("sign-in");
-          }
-          return;
+          if(active){setCurrentUser(null);setAuthView("sign-in");} return;
         }
         if (!response.ok) throw new Error("Tickets could not be loaded. Check your access and database connection.");
-        const payload = await response.json() as { tickets: ApiTicket[] };
-        if (active) {
-          const loaded = payload.tickets.map(fromApiTicket);
-          const linked = linkedTicketRef.current;
-          setTickets(linked?.workspace === workspace && !loaded.some((ticket) => ticket.apiId === linked.ticket.apiId) ? [linked.ticket, ...loaded] : loaded);
+        const payload=await response.json() as {tickets:ApiTicket[];total:number};
+        if(active){
+          const loaded=payload.tickets.map(fromApiTicket);
+          const linked=linkedTicketRef.current;
+          setTicketTotal(payload.total);
+          setTickets(linked?.workspace===workspace&&!loaded.some(t=>t.apiId===linked.ticket.apiId)?[linked.ticket,...loaded]:loaded);
         }
       })
-      .catch((error: unknown) => {
-        if (!active) return;
-        setTicketDataError(error instanceof Error ? error.message : "Tickets could not be loaded.");
-      })
-      .finally(() => {
-        if (active) setIsTicketListLoading(false);
-      });
+      .catch((error:unknown)=>{if(active&&!controller.signal.aborted)setTicketDataError(error instanceof Error?error.message:"Tickets could not be loaded.");})
+      .finally(()=>{if(active)setIsTicketListLoading(false);});
 
-    return () => { active = false; };
-  }, [authView, currentUser, workspace, ticketReload]);
+    return () => { active = false; controller.abort(); };
+  }, [authView, currentUser, workspace, ticketReload,activeNav,ticketPage,queueSize,savedViews]);
 
   useEffect(() => {
     if (!currentUser || authView !== "workspace") return;
@@ -718,6 +754,7 @@ function App() {
     const url = new URL(window.location.href);
     url.searchParams.set("workspace",workspace.toLowerCase());
     url.searchParams.set("page",activeNav);
+    if (activeNav !== "Help center") url.searchParams.delete("article");
     if(selectedTicketId) {
       const ticket=tickets.find((item)=>item.id===selectedTicketId);
       if(ticket?.apiId)url.searchParams.set("ticket",ticket.apiId);
@@ -769,6 +806,13 @@ function App() {
   }, [authView, currentUser, dashboardRetry, workspace]);
 
   function acceptUser(user: SignedInUser, rememberInBrowser = false, explicitSignIn = false) {
+    if (brandingLoaded) {
+      const resolvedTheme = resolveTheme(user.themePreference ?? "organization", branding.defaultTheme, systemDarkMode);
+      setDarkMode(resolvedTheme === "dark");
+      document.documentElement.dataset.theme = resolvedTheme;
+      document.documentElement.style.colorScheme = resolvedTheme;
+      try { window.localStorage.setItem("helpdesk.theme", resolvedTheme); } catch { /* Storage can be disabled by the browser. */ }
+    }
     invitationFromUrl.current = null;
     passwordResetFromUrl.current = null;
     setInvitationToken(null);
@@ -829,29 +873,38 @@ function App() {
       return true;
     });
     return availableTickets.filter((ticket) => {
+      if(currentUser)return true;
       const matchesNav = (() => {
         const savedView = savedViews.find((view) => view.id === activeNav);
-        if (savedView) return savedView.priorityKeys.includes(priorityKeyForTicket(ticket.priorityKey, ticket.priority));
-        if (activeNav === "Assigned to me") return currentUser ? ticket.assignee === currentUser.displayName || ticket.isCoAssignee === true : ticket.assignee === "You";
+        if (savedView) {
+          if (!savedView.priorityKeys.includes(priorityKeyForTicket(ticket.priorityKey, ticket.priority))) return false;
+          if (savedView.statusKeys?.length && !savedView.statusKeys.includes(ticket.statusKey ?? ticket.status.toLowerCase())) return false;
+          if (savedView.teamIds?.length && (!ticket.teamId || !savedView.teamIds.includes(ticket.teamId))) return false;
+          if (savedView.assignee === "me" && ticket.assignee !== "You" && ticket.isCoAssignee !== true) return false;
+          if (savedView.assignee === "unassigned" && ticket.assigneeId) return false;
+          if (savedView.overdueOnly && !dashboardData?.sla?.overdueTicketIds?.includes(ticket.apiId ?? "")) return false;
+          return true;
+        }
+        if (activeNav === "Assigned to me") return ticket.assignee === "You";
         if (activeNav === "Unassigned team") return ticket.assignee === null;
         if (activeNav === "Waiting on requester") return ticket.status === "Waiting on requester";
-        if (activeNav === "My requests") return currentUser ? ticket.requesterId === currentUser.id : ticket.requester === "Alex Morgan";
-        if (activeNav === "Following") return currentUser ? ticket.isFollowing === true : ticket.id === "HD-2839" || ticket.id === "HD-2835";
+        if (activeNav === "My requests") return ticket.requester === "Alex Morgan";
+        if (activeNav === "Following") return ticket.id === "HD-2839" || ticket.id === "HD-2835";
         return true;
       })();
       return matchesNav;
     });
-  }, [activeNav, currentUser, savedViews, tickets, workspace]);
+  }, [activeNav, currentUser, dashboardData, savedViews, tickets, workspace]);
 
-  const ticketsPerPage = 6;
-  const ticketPageCount = Math.max(1, Math.ceil(visibleTickets.length / ticketsPerPage));
+  const ticketsPerPage = activeNav === "Overview" ? 6 : queueSize;
+  const ticketPageCount = Math.max(1, Math.ceil((currentUser?ticketTotal:visibleTickets.length) / ticketsPerPage));
   const currentTicketPage = Math.min(ticketPage, ticketPageCount);
   const ticketPageStart = (currentTicketPage - 1) * ticketsPerPage;
-  const pageTickets = visibleTickets.slice(ticketPageStart, ticketPageStart + ticketsPerPage);
+  const pageTickets = currentUser ? visibleTickets : visibleTickets.slice(ticketPageStart, ticketPageStart + ticketsPerPage);
   const selectedOnPageCount = pageTickets.filter((ticket) => selectedTicketIds.includes(ticket.id)).length;
   const isPageFullySelected = pageTickets.length > 0 && selectedOnPageCount === pageTickets.length;
   const displayedTicketStart = visibleTickets.length === 0 ? 0 : ticketPageStart + 1;
-  const displayedTicketEnd = Math.min(ticketPageStart + ticketsPerPage, visibleTickets.length);
+  const displayedTicketEnd = Math.min(ticketPageStart + ticketsPerPage, currentUser?ticketTotal:visibleTickets.length);
   const pageWindowStart = Math.max(1, Math.min(currentTicketPage - 1, ticketPageCount - 2));
   const visiblePageNumbers = Array.from(
     { length: Math.min(ticketPageCount, 3) },
@@ -863,8 +916,8 @@ function App() {
   }, [activeNav, workspace]);
 
   useEffect(() => {
-    setTicketPage((page) => Math.min(page, Math.max(1, Math.ceil(visibleTickets.length / ticketsPerPage))));
-  }, [ticketsPerPage, visibleTickets.length]);
+    if(!isTicketListLoading) setTicketPage((page) => Math.min(page, Math.max(1, Math.ceil((currentUser?ticketTotal:visibleTickets.length) / ticketsPerPage))));
+  }, [ticketsPerPage, visibleTickets.length, currentUser,ticketTotal,isTicketListLoading]);
 
   const activeSavedView = savedViews.find((view) => view.id === activeNav);
   const pageHeading = activeSavedView?.name ?? (activeNav === "Overview" ? "Overview" : activeNav);
@@ -892,7 +945,7 @@ function App() {
     Settings: "Set organization defaults for branding, notifications, and ticket workflows.",
   };
   const pageDescription = activeSavedView
-    ? `Tickets with ${activeSavedView.priorityKeys.map((key) => key.charAt(0).toUpperCase() + key.slice(1)).join(" or ")} priority.`
+    ? `Tickets matching your saved filters.`
     : pageDescriptionByNav[activeNav] ?? "Manage your IT support workspace.";
   const isOverviewPage = workspace === "Requester" ? activeNav === "My requests" : activeNav === "Overview";
   const overview = currentUser ? dashboardData : workspace === "Requester" ? requesterPreviewDashboard : previewDashboard;
@@ -914,7 +967,34 @@ function App() {
   const hasVolume = chartVolume.some((day) => day.created > 0 || day.resolved > 0);
 
   const notifications = useNotifications(currentUser?.id, workspace);
-  const hasNewNotifications = notifications.items.some(item => !item.readAt);
+  const [showUpdateDetails,setShowUpdateDetails]=useState(false);
+  const [releaseNotice, setReleaseNotice] = useState<ReleaseNotice | null>(null);
+  const canCheckUpdates = Boolean(currentUser && userHasPermission(currentUser, "admin.settings"));
+  useEffect(() => {
+    if (!canCheckUpdates || !currentUser) { setReleaseNotice(null); return; }
+    const controller = new AbortController();
+    const refresh = () => fetch("/api/admin/updates/notifications", {signal:controller.signal})
+      .then(async response => response.ok ? await response.json() as ReleaseNotice[] : [])
+      .then(rows => { if (!controller.signal.aborted) setReleaseNotice(rows[0] ?? null); })
+      .catch(() => undefined);
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 30000);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [canCheckUpdates, currentUser?.id]);
+  async function readReleaseNotice() {
+    if (!releaseNotice) return;
+    try {
+      const response = await fetch("/api/admin/updates/read", {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({version:releaseNotice.version})});
+      if(response.ok) setReleaseNotice(current => current ? {...current,read_at:new Date().toISOString()} : null);
+    } catch { /* The next refresh will retry. */ }
+  }
+  const hasNewNotifications = notifications.items.some(item => !item.readAt) || Boolean(releaseNotice && !releaseNotice.read_at);
+  useEffect(() => {
+    if (!isNotificationsOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = previousOverflow; };
+  }, [isNotificationsOpen]);
   const selectedThemePreference = currentUser?.themePreference ?? previewThemePreference;
   const brandAccentStyle = brandAccentStyles(branding.brandColor);
   const adminPermissionByLink: Record<string, string | string[]> = {
@@ -1341,6 +1421,7 @@ function App() {
   function toggleNotifications() {
     if (isNotificationsOpen) {
       setIsNotificationsOpen(false);
+      window.requestAnimationFrame(() => notificationTriggerRef.current?.focus());
       return;
     }
     setIsNotificationsOpen(true);
@@ -1410,7 +1491,7 @@ function App() {
               <div className="nav-section-label">{group.title}</div>
               <div className="nav-links">
                 {group.links.map(({ label, icon }) => (
-                  <button className={"nav-link " + (activeNav === label ? "nav-link-active" : "")} key={label} onClick={() => {
+                  <button className={"nav-link " + (activeNav === label ? "nav-link-active" : "")} key={label} data-tutorial-page={label} onClick={() => {
                     setActiveNav(label);
                     setSelectedTicketId(null);
                     setSelectedTicketIds([]);
@@ -1464,7 +1545,7 @@ function App() {
                 {themeSaveError && <p className="theme-menu-error" role="alert">{themeSaveError}</p>}
               </div>}
             </div>
-            <button type="button" className="icon-button topbar-notifications" aria-label="Notifications" aria-expanded={isNotificationsOpen} aria-controls="notifications-rail" onClick={toggleNotifications}><Bell size={17} strokeWidth={1.7} />{hasNewNotifications && <span className="notification-dot" />}</button>
+            <button ref={notificationTriggerRef} type="button" className="icon-button topbar-notifications" aria-label="Notifications" aria-haspopup="dialog" aria-expanded={isNotificationsOpen} aria-controls="notifications-rail" onClick={toggleNotifications}><Bell size={17} strokeWidth={1.7} />{hasNewNotifications && <span className="notification-dot" />}</button>
             {currentUser && <button className="signout-button" onClick={() => void signOut()} aria-label={`Sign out ${profileName}`} title="Sign out"><LogOut size={14} /><span>Sign out</span></button>}
           </div>
         </header>
@@ -1484,12 +1565,12 @@ function App() {
               attachmentNotice={attachmentNotice}
               formCategories={ticketFormCategories}
             />
-          ) : activeNav === "Equipment" && currentUser ? <EquipmentPage userId={currentUser.id} isAdmin={workspace === "Admin" && userHasPermission(currentUser, "admin.settings")} canFulfill={workspace !== "Requester" && userHasPermission(currentUser, "tickets.edit")} canRequest={workspace === "Requester" && userHasPermission(currentUser, "tickets.create")} /> : activeNav === "Reports" && workspace !== "Requester" ? <ReportsPage workspace={workspace} /> : activeNav === "My profile" ? <>
+          ) : activeNav === "Help center" && currentUser ? <Suspense fallback={<p role="status">Loading…</p>}><KnowledgePage staff={workspace!=="Requester"} onReplay={()=>setTutorialReplay(n=>n+1)} userId={currentUser.id} canDraft={userHasPermission(currentUser, "knowledge.draft") || userHasPermission(currentUser, "knowledge.publish")} canPublish={userHasPermission(currentUser, "knowledge.publish")} /></Suspense> : activeNav === "Equipment" && currentUser ? <Suspense fallback={<p role="status">Loading…</p>}><EquipmentPage userId={currentUser.id} isAdmin={workspace === "Admin" && userHasPermission(currentUser, "admin.settings")} canFulfill={workspace !== "Requester" && userHasPermission(currentUser, "tickets.edit")} canRequest={workspace === "Requester" && userHasPermission(currentUser, "tickets.create")} /></Suspense> : activeNav === "Reports" && workspace !== "Requester" ? <Suspense fallback={<p role="status">Loading…</p>}><ReportsPage workspace={workspace} /></Suspense> : activeNav === "My profile" ? <>
             <UserProfilePage user={currentUser} notice={accountMethodNotice} onNoticeDismiss={() => setAccountMethodNotice("")} onUserUpdated={updateProfileUser} onPasswordUpdated={updateCurrentUser} />
           </> : activeNav === "Saved views" ? <>
             <AdminSavedViewsPage savedViews={savedViews} organizationSavedViews={organizationSavedViews} customSavedViews={customSavedViews} disabledOrganizationViewIds={disabledOrganizationViewIds} isPersonalized={isSavedViewsPersonalized} onSavedViewsSaved={applySavedViews} />
           </> : activeNav === "Settings" ? <>
-            <AdminSettingsPage onBrandingUpdated={setBranding} organizationSavedViews={organizationSavedViews} onSavedViewsSaved={applySavedViews} canManageSettings={!currentUser || userHasPermission(currentUser, "admin.settings")} canManageBranding={!currentUser || userHasPermission(currentUser, "admin.branding")} />
+            <Suspense fallback={<p role="status">Loading…</p>}><AdminSettingsPage onBrandingUpdated={setBranding} organizationSavedViews={organizationSavedViews} onSavedViewsSaved={applySavedViews} canManageSettings={!currentUser || userHasPermission(currentUser, "admin.settings")} canManageBranding={!currentUser || userHasPermission(currentUser, "admin.branding")} /></Suspense>
           </> : activeNav === "Automation" ? <AdminAutomationPage /> : activeNav === "Forms & categories" ? <>
             <AdminFormsPage />
           </> : activeNav === "People & roles" ? <>
@@ -1611,19 +1692,20 @@ function App() {
               ))}
             </div>
             <div className="table-footer">
-              <span>{workspace !== "Requester" && selectedOnPageCount > 0 ? `${selectedOnPageCount} selected on this page · ` : ""}Showing {displayedTicketStart}{displayedTicketEnd > displayedTicketStart ? `–${displayedTicketEnd}` : ""} of {visibleTickets.length} tickets</span>
+              {activeNav !== "Overview" && <select aria-label="Tickets per page" value={queueSize} onChange={event => { setQueueSize(Number(event.target.value)); setTicketPage(1); setSelectedTicketIds([]); }}>{[25,50,100].map(size => <option key={size} value={size}>{size} per page</option>)}</select>}
+              <span>{workspace !== "Requester" && selectedOnPageCount > 0 ? `${selectedOnPageCount} selected on this page · ` : ""}Showing {displayedTicketStart}{displayedTicketEnd > displayedTicketStart ? `–${displayedTicketEnd}` : ""} of {currentUser?ticketTotal:visibleTickets.length} tickets</span>
               {workspace !== "Requester" && selectedOnPageCount > 0 && <button type="button" className="quiet-button ticket-selection-clear" onClick={() => setSelectedTicketIds((current) => current.filter((id) => !pageTickets.some((ticket) => ticket.id === id)))}>Clear selection</button>}
               {ticketPageCount > 1 && <div className="pagination" aria-label="Ticket list pagination">
-                <button type="button" aria-label="Previous page" onClick={() => setTicketPage(currentTicketPage - 1)} disabled={currentTicketPage === 1}>‹</button>
+                <button type="button" aria-label="Previous page" onClick={() => {setSelectedTicketIds([]);setTicketPage(currentTicketPage - 1);}} disabled={currentTicketPage === 1}>‹</button>
                 {visiblePageNumbers.map((page) => <button
                   type="button"
                   key={page}
                   aria-label={`Go to page ${page}`}
                   aria-current={currentTicketPage === page ? "page" : undefined}
                   className={currentTicketPage === page ? "page-active" : ""}
-                  onClick={() => setTicketPage(page)}
+                  onClick={() => {setSelectedTicketIds([]);setTicketPage(page);}}
                 >{page}</button>)}
-                <button type="button" aria-label="Next page" onClick={() => setTicketPage(currentTicketPage + 1)} disabled={currentTicketPage === ticketPageCount}>›</button>
+                <button type="button" aria-label="Next page" onClick={() => {setSelectedTicketIds([]);setTicketPage(currentTicketPage + 1);}} disabled={currentTicketPage === ticketPageCount}>›</button>
               </div>}
             </div>
           </section>
@@ -1631,13 +1713,29 @@ function App() {
         </main>
       </section>
 
-      {isNotificationsOpen && <button type="button" className="notification-scrim" aria-label="Close notifications" onClick={() => setIsNotificationsOpen(false)} />}
-      {isNotificationsOpen && <aside id="notifications-rail" className="activity-rail" aria-label="Notifications" onKeyDown={(event) => { if (event.key === "Escape") setIsNotificationsOpen(false); }}>
+      {showUpdateDetails && canCheckUpdates && <AdminCreateModal title="HelpDesk updates" eyebrow="SERVER" description="Review release availability and notification preferences." onClose={()=>setShowUpdateDetails(false)}><UpdatesCard initiallyOpen /></AdminCreateModal>}
+      <Tutorial workspace={workspace} enabled={Boolean(currentUser && authView==="workspace")} replay={tutorialReplay} navigate={(page,guide)=>{
+        const target=(guide[0]!.toUpperCase()+guide.slice(1)) as Workspace;
+        if(!currentUser||!userCanUseWorkspace(currentUser,target))return;
+        if(!navByWorkspace[target].some(g=>g.links.some(l=>l.label===page)))return;
+        if(target!==workspace)changeWorkspace(target);
+        setActiveNav(page);setSelectedTicketId(null);setIsMobileNavOpen(false);
+      }} />
+      {isNotificationsOpen && <button type="button" className="notification-scrim" aria-label="Close notifications" onClick={toggleNotifications} />}
+      {isNotificationsOpen && <aside id="notifications-rail" className="activity-rail notification-drawer" role="dialog" aria-modal="true" aria-labelledby="notifications-heading" onKeyDown={(event) => { if (event.key === "Escape") toggleNotifications();
+        if (event.key === "Tab") {
+          const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("button:enabled, a[href], [tabindex='0']")).filter(node => node.getClientRects().length);
+          const first = controls[0], last = controls[controls.length - 1];
+          if (first && last && document.activeElement === (event.shiftKey ? first : last)) {
+            event.preventDefault();
+            (event.shiftKey ? last : first).focus();
+          }
+        } }}>
         <section className="rail-section activity-section">
-            <div className="rail-heading"><div><h2>Notifications</h2><p>Updates from tickets in your access scope.</p></div><button className="icon-button rail-close" type="button" aria-label="Close notifications" autoFocus onClick={() => setIsNotificationsOpen(false)}><X size={16} /></button></div>
-            <NotificationList items={notifications.items} error={notifications.error} onRead={notifications.markRead} onOpen={async (item) => {
+            <div className="rail-heading"><div><h2 id="notifications-heading">Notifications</h2><p>Recent updates from tickets you can access.</p></div><button className="icon-button rail-close" type="button" aria-label="Close notifications" autoFocus onClick={toggleNotifications}><X size={16} /></button></div>
+            <NotificationList releaseNotice={releaseNotice} onReleaseRead={()=>void readReleaseNotice()} onReleaseOpen={()=>{setIsNotificationsOpen(false);setShowUpdateDetails(true);}} items={notifications.items} error={notifications.error} onRead={notifications.markRead} onOpen={async (item) => {
               if (!currentUser) return false;
-              if (item.eventKey === "equipment_approval_requested") { setActiveNav("Equipment"); setIsNotificationsOpen(false); return true; }
+              if (item.eventKey === "equipment_approval_requested") { setActiveNav("Equipment"); toggleNotifications(); return true; }
               const id = item.ticketId;
               const accountId = currentUser.id;
               const candidates = [workspace, ...(["Requester", "Agent", "Admin"] as Workspace[]).filter(value => value !== workspace)].filter(value => userCanUseWorkspace(currentUser, value));
@@ -1655,6 +1753,7 @@ function App() {
                   setTickets(current => current.some(item => item.apiId === ticket.apiId) ? current.map(item => item.apiId === ticket.apiId ? ticket : item) : [ticket, ...current]);
                   setSelectedTicketId(ticket.id);
                   setTicketDataError("");
+                  toggleNotifications();
                   return true;
                 }
                 throw new Error("That ticket was removed or is no longer available to your account.");
@@ -1672,6 +1771,7 @@ function App() {
             <div className="modal-header"><div><span className="modal-kicker">NEW TICKET</span><h2 id="new-request-title">Submit an IT request</h2><p>Tell us what you need help with.</p></div><button className="icon-button modal-close" disabled={isCreatingTicket} onClick={closeNewTicketForm} aria-label="Close request form"><X size={18} /></button></div>
             <form id="new-request-form" onSubmit={createTicket} className="request-form">
               <label className="form-field"><span>Request title <b>*</b></span><input autoFocus required maxLength={120} value={subject} onChange={(event) => setSubject(event.target.value)} placeholder="Briefly describe what you need" /></label>
+              <KnowledgeSuggestions search={subject.trim() || selectedCategory.name} workspace={workspace} />
               <div className="form-row">
                 <label className="form-field"><span>Category <b>*</b></span><select required value={activeTicketFormCategories.some((option) => option.key === category) ? category : selectedCategory.key} onChange={(event) => { setCategory(event.target.value); setCustomFieldValues({}); }}>{activeTicketFormCategories.length === 0 && <option value="">No active categories</option>}{activeTicketFormCategories.map((option) => <option key={option.key} value={option.key}>{option.name}</option>)}</select></label>
                 <label className="form-field"><span>Priority <b>*</b></span><select value={priority} onChange={(event) => setPriority(event.target.value as Priority)}><option>Low</option><option>Normal</option><option>High</option><option>Urgent</option></select></label>

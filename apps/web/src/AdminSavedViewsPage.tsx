@@ -10,7 +10,28 @@ const defaultNewView = (): SavedView => ({
   name: "",
   color: "#5796bf",
   priorityKeys: ["high"],
+  statusKeys: [], teamIds: [], assignee: "any", overdueOnly: false,
 });
+
+type TeamOption = { id: string; name: string };
+function useViewTeams(): TeamOption[] {
+  const [teams, setTeams] = useState<TeamOption[]>([]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch("/api/saved-views/teams", { credentials: "same-origin", signal: controller.signal })
+      .then((response) => response.ok ? response.json() as Promise<{ teams: TeamOption[] }> : { teams: [] })
+      .then((payload) => { if (!controller.signal.aborted) setTeams(payload.teams); })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, []);
+  return teams;
+}
+function viewChanged(a: SavedView, b: SavedView): boolean {
+  return a.name.trim() !== b.name || a.color !== b.color || JSON.stringify(a.priorityKeys) !== JSON.stringify(b.priorityKeys)
+    || JSON.stringify(a.statusKeys ?? []) !== JSON.stringify(b.statusKeys ?? [])
+    || JSON.stringify(a.teamIds ?? []) !== JSON.stringify(b.teamIds ?? [])
+    || (a.assignee ?? "any") !== (b.assignee ?? "any") || Boolean(a.overdueOnly) !== Boolean(b.overdueOnly);
+}
 
 function readMessage(value: unknown, fallback: string): string {
   if (typeof value === "string") return value;
@@ -46,6 +67,7 @@ export function AdminSavedViewsPage({ savedViews, organizationSavedViews, custom
   const [deletingId, setDeletingId] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const teams = useViewTeams();
 
   useEffect(() => {
     setDrafts(Object.fromEntries(customSavedViews.map((view) => [view.id, { ...view, priorityKeys: [...view.priorityKeys] }])));
@@ -140,8 +162,8 @@ export function AdminSavedViewsPage({ savedViews, organizationSavedViews, custom
     {showCreateForm && <AdminCreateModal title="Add a custom view" description="Name a shortcut and choose which priorities it includes. It will appear only in your sidebar." onClose={() => setShowCreateForm(false)} busy={isCreating}>
       <form className="admin-create-form saved-view-create-form" onSubmit={(event) => void createView(event)}>
         {error && <div className="settings-alert settings-alert-error" role="alert">{error}</div>}
-        <SavedViewFields view={newView} onChange={(updates) => setNewView((current) => ({ ...current, ...updates }))} />
-        <div className="saved-view-form-footer"><span>The view uses ticket priority.</span><button className="primary-button" type="submit" disabled={isCreating || !newView.name.trim() || newView.priorityKeys.length === 0}><Plus size={14} />{isCreating ? "Adding…" : "Add custom view"}</button></div>
+        <SavedViewFields view={newView} teams={teams} onChange={(updates) => setNewView((current) => ({ ...current, ...updates }))} />
+        <div className="saved-view-form-footer"><span>Choose the ticket filters for this shortcut.</span><button className="primary-button" type="submit" disabled={isCreating || !newView.name.trim() || newView.priorityKeys.length === 0}><Plus size={14} />{isCreating ? "Adding…" : "Add custom view"}</button></div>
       </form>
     </AdminCreateModal>}
 
@@ -167,7 +189,7 @@ export function AdminSavedViewsPage({ savedViews, organizationSavedViews, custom
       {customSavedViews.length ? <div className="saved-view-list">
         {customSavedViews.map((view) => {
           const draft = drafts[view.id] ?? view;
-          const dirty = draft.name.trim() !== view.name || draft.color !== view.color || draft.priorityKeys.join(",") !== view.priorityKeys.join(",");
+          const dirty = viewChanged(draft, view);
           return <details className="saved-view-editor" key={view.id}>
             <summary className="saved-view-editor-heading"><span className="nav-dot" style={{ backgroundColor: view.color }} /><span><strong>{view.name}</strong><small>{prioritySummary(view)}</small></span><span className="saved-view-shared-badge">Custom</span></summary>
             <div className="saved-view-editor-body">
@@ -176,6 +198,7 @@ export function AdminSavedViewsPage({ savedViews, organizationSavedViews, custom
                 <label className="form-field saved-view-color-field"><span>Marker color</span><span className="saved-view-color-control"><input type="color" value={draft.color} aria-label={`Marker color for ${view.name}`} onChange={(event) => updateDraft(view.id, { color: event.target.value })} /><code>{draft.color.toUpperCase()}</code></span></label>
               </div>
               <div className="saved-view-priorities"><strong>Include priorities</strong><div>{savedViewPriorityOptions.map((option) => <label key={option.key}><input type="checkbox" checked={draft.priorityKeys.includes(option.key)} onChange={() => togglePriority(draft, option.key)} /><span>{option.label}</span></label>)}</div></div>
+              <SavedViewExtraFilters view={draft} teams={teams} onChange={(updates) => updateDraft(view.id, updates)} />
               <div className="saved-view-editor-footer"><span>Only your account is changed.</span><div>
                 {deletingId === view.id ? <><span className="saved-view-confirm-label">Remove this view?</span><button type="button" className="quiet-button" onClick={() => setDeletingId("")}><X size={13} />Keep it</button><button type="button" className="quiet-button saved-view-delete-confirm" onClick={() => void removeView(view)}><Trash2 size={13} />Remove</button></> : <button type="button" className="quiet-button saved-view-delete" onClick={() => { setDeletingId(view.id); setError(""); setMessage(""); }}><Trash2 size={13} />Remove</button>}
                 <button type="button" className="primary-button" onClick={() => void saveView(draft)} disabled={!dirty || !draft.name.trim() || draft.priorityKeys.length === 0 || savingId === view.id}><Save size={13} />{savingId === view.id ? "Saving…" : "Save changes"}</button>
@@ -202,6 +225,7 @@ export function AdminOrganizationSavedViewsSettings({ organizationSavedViews, on
   const [deletingId, setDeletingId] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const teams = useViewTeams();
 
   useEffect(() => {
     setDrafts(Object.fromEntries(organizationSavedViews.map((view) => [view.id, { ...view, priorityKeys: [...view.priorityKeys] }])));
@@ -266,8 +290,8 @@ export function AdminOrganizationSavedViewsSettings({ organizationSavedViews, on
     {showCreateForm && <AdminCreateModal title="Add an organization view" description="Create a shared shortcut that agents and administrators can enable in their sidebars." onClose={() => setShowCreateForm(false)} busy={isCreating}>
       <form className="admin-create-form saved-view-create-form" onSubmit={(event) => void createView(event)}>
         {error && <div className="settings-alert settings-alert-error" role="alert">{error}</div>}
-        <SavedViewFields view={newView} onChange={(updates) => setNewView((current) => ({ ...current, ...updates }))} />
-        <div className="saved-view-form-footer"><span>Shared views use ticket priority.</span><button className="primary-button" type="submit" disabled={isCreating || !newView.name.trim() || newView.priorityKeys.length === 0}><Plus size={14} />{isCreating ? "Adding…" : "Add shared view"}</button></div>
+        <SavedViewFields view={newView} teams={teams} onChange={(updates) => setNewView((current) => ({ ...current, ...updates }))} />
+        <div className="saved-view-form-footer"><span>Shared filters apply to every account that enables this view.</span><button className="primary-button" type="submit" disabled={isCreating || !newView.name.trim() || newView.priorityKeys.length === 0}><Plus size={14} />{isCreating ? "Adding…" : "Add shared view"}</button></div>
       </form>
     </AdminCreateModal>}
 
@@ -282,7 +306,7 @@ export function AdminOrganizationSavedViewsSettings({ organizationSavedViews, on
         {organizationSavedViews.length ? <div className="saved-view-list">
           {organizationSavedViews.map((view) => {
             const draft = drafts[view.id] ?? view;
-            const dirty = draft.name.trim() !== view.name || draft.color !== view.color || draft.priorityKeys.join(",") !== view.priorityKeys.join(",");
+            const dirty = viewChanged(draft, view);
             return <details className="saved-view-editor" key={view.id}>
               <summary className="saved-view-editor-heading"><span className="nav-dot" style={{ backgroundColor: view.color }} /><span><strong>{view.name}</strong><small>{prioritySummary(view)}</small></span><span className="saved-view-shared-badge">Shared</span></summary>
               <div className="saved-view-editor-body">
@@ -291,6 +315,7 @@ export function AdminOrganizationSavedViewsSettings({ organizationSavedViews, on
                   <label className="form-field saved-view-color-field"><span>Marker color</span><span className="saved-view-color-control"><input type="color" value={draft.color} aria-label={`Marker color for ${view.name}`} onChange={(event) => updateDraft(view.id, { color: event.target.value })} /><code>{draft.color.toUpperCase()}</code></span></label>
                 </div>
                 <div className="saved-view-priorities"><strong>Include priorities</strong><div>{savedViewPriorityOptions.map((option) => <label key={option.key}><input type="checkbox" checked={draft.priorityKeys.includes(option.key)} onChange={() => togglePriority(view, option.key)} /><span>{option.label}</span></label>)}</div></div>
+                <SavedViewExtraFilters view={draft} teams={teams} onChange={(updates) => updateDraft(view.id, updates)} />
                 <div className="saved-view-editor-footer"><span>Shared with all agents and administrators.</span><div>
                   {deletingId === view.id ? <><span className="saved-view-confirm-label">Remove this shared view?</span><button type="button" className="quiet-button" onClick={() => setDeletingId("")}><X size={13} />Keep it</button><button type="button" className="quiet-button saved-view-delete-confirm" onClick={() => void removeView(view)} disabled={savingId === view.id}><Trash2 size={13} />Remove</button></> : <button type="button" className="quiet-button saved-view-delete" onClick={() => { setDeletingId(view.id); setError(""); setMessage(""); }}><Trash2 size={13} />Remove</button>}
                   <button type="button" className="primary-button" onClick={() => void saveView(draft)} disabled={!dirty || !draft.name.trim() || draft.priorityKeys.length === 0 || savingId === view.id}><Save size={13} />{savingId === view.id ? "Saving…" : "Save changes"}</button>
@@ -305,10 +330,16 @@ export function AdminOrganizationSavedViewsSettings({ organizationSavedViews, on
 }
 
 function prioritySummary(view: SavedView): string {
-  return view.priorityKeys.map((key) => savedViewPriorityOptions.find((option) => option.key === key)?.label ?? key).join(", ");
+  const parts = [view.priorityKeys.map((key) => savedViewPriorityOptions.find((option) => option.key === key)?.label ?? key).join(", ")];
+  if (view.statusKeys?.length) parts.push(`${view.statusKeys.length} statuses`);
+  if (view.teamIds?.length) parts.push(`${view.teamIds.length} teams`);
+  if (view.assignee === "me") parts.push("assigned to me");
+  if (view.assignee === "unassigned") parts.push("unassigned");
+  if (view.overdueOnly) parts.push("overdue only");
+  return parts.join(" · ");
 }
 
-function SavedViewFields({ view, onChange }: { view: SavedView; onChange: (updates: Partial<SavedView>) => void }) {
+function SavedViewFields({ view, teams, onChange }: { view: SavedView; teams: TeamOption[]; onChange: (updates: Partial<SavedView>) => void }) {
   function togglePriority(key: string) {
     onChange({ priorityKeys: view.priorityKeys.includes(key) ? view.priorityKeys.filter((item) => item !== key) : [...view.priorityKeys, key] });
   }
@@ -316,5 +347,16 @@ function SavedViewFields({ view, onChange }: { view: SavedView; onChange: (updat
     <label className="form-field"><span>View name <b>*</b></span><input autoFocus required maxLength={60} value={view.name} onChange={(event) => onChange({ name: event.target.value })} placeholder="e.g. Needs follow-up" /></label>
     <label className="form-field saved-view-color-field"><span>Marker color</span><span className="saved-view-color-control"><input type="color" value={view.color} aria-label="Saved view marker color" onChange={(event) => onChange({ color: event.target.value })} /><code>{view.color.toUpperCase()}</code></span></label>
     <div className="saved-view-priorities"><strong>Include priorities</strong><div>{savedViewPriorityOptions.map((option) => <label key={option.key}><input type="checkbox" checked={view.priorityKeys.includes(option.key)} onChange={() => togglePriority(option.key)} /><span>{option.label}</span></label>)}</div></div>
+    <SavedViewExtraFilters view={view} teams={teams} onChange={onChange} />
   </>;
+}
+
+function SavedViewExtraFilters({ view, teams, onChange }: { view: SavedView; teams: TeamOption[]; onChange: (updates: Partial<SavedView>) => void }) {
+  const statuses = [{ key: "new", label: "New" }, { key: "in_progress", label: "In progress" }, { key: "waiting_on_requester", label: "Waiting" }, { key: "resolved", label: "Resolved" }, { key: "closed", label: "Closed" }, { key: "cancelled", label: "Cancelled" }];
+  return <div className="saved-view-extra-filters">
+    <fieldset className="saved-view-priorities"><legend>Statuses <small>(none selected means all)</small></legend><div>{statuses.map((status) => <label key={status.key}><input type="checkbox" checked={(view.statusKeys ?? []).includes(status.key)} onChange={() => onChange({ statusKeys: (view.statusKeys ?? []).includes(status.key) ? (view.statusKeys ?? []).filter((key) => key !== status.key) : [...(view.statusKeys ?? []), status.key] })} /><span>{status.label}</span></label>)}</div></fieldset>
+    <fieldset className="saved-view-priorities"><legend>Teams <small>(none selected means all visible teams)</small></legend><div>{teams.map((team) => <label key={team.id}><input type="checkbox" checked={(view.teamIds ?? []).includes(team.id)} onChange={() => onChange({ teamIds: (view.teamIds ?? []).includes(team.id) ? (view.teamIds ?? []).filter((id) => id !== team.id) : [...(view.teamIds ?? []), team.id] })} /><span>{team.name}</span></label>)}</div></fieldset>
+    <label className="form-field"><span>Assignment</span><select value={view.assignee ?? "any"} onChange={(event) => onChange({ assignee: event.target.value as SavedView["assignee"] })}><option value="any">Any assignee</option><option value="me">Assigned to me</option><option value="unassigned">Unassigned</option></select></label>
+    <label className="saved-view-overdue"><input type="checkbox" checked={view.overdueOnly ?? false} onChange={(event) => onChange({ overdueOnly: event.target.checked })} /><span>Only tickets with an overdue service target</span></label>
+  </div>;
 }

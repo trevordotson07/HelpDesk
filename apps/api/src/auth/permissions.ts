@@ -14,6 +14,8 @@ export const PERMISSION_CATALOG = [
   { key: "tickets.reopen", group: "Tickets", label: "Reopen tickets" },
   { key: "tickets.manage_followers", group: "Tickets", label: "Manage ticket followers" },
   { key: "tickets.upload", group: "Tickets", label: "Upload ticket attachments" },
+  { key: "knowledge.draft", group: "Help center", label: "Write help article drafts" },
+  { key: "knowledge.publish", group: "Help center", label: "Publish and manage help articles" },
   { key: "admin.people", group: "Administration", label: "Manage accounts" },
   { key: "admin.roles", group: "Administration", label: "Manage roles and permissions" },
   { key: "admin.forms", group: "Administration", label: "Manage forms and categories" },
@@ -31,7 +33,7 @@ const requesterPermissions: readonly PermissionKey[] = [
 
 const agentPermissions: readonly PermissionKey[] = [
   "tickets.view_team", "tickets.reply", "tickets.internal_note", "tickets.claim", "tickets.assign",
-  "tickets.edit", "tickets.change_status", "tickets.reopen", "tickets.manage_followers", "tickets.upload",
+  "tickets.edit", "tickets.change_status", "tickets.reopen", "tickets.manage_followers", "tickets.upload", "knowledge.draft",
 ];
 
 export const SYSTEM_ROLE_PERMISSIONS: Record<string, readonly PermissionKey[]> = {

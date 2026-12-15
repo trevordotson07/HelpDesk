@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 import { ArrowLeft, ArrowRightLeft, Check, Clock3, Eye, LockKeyhole, MessageSquareText, Paperclip, Pencil, RotateCcw, Send, Star, UserRoundPlus, Users, X } from "lucide-react";
+import { AdminCreateModal } from "./AdminCreateModal.js";
 import { FormFieldInputs } from "./FormFieldInputs.js";
 import { labelForTicketField, ticketFieldValuesToPayload, visibleTicketFieldValues, visibleTicketFormFields, type TicketFormCategory } from "./ticket-forms.js";
 
@@ -37,6 +38,7 @@ type TicketComment = {
   body: string;
   isInternal: boolean;
   createdAt: string;
+  originTicketNumber?: string | null;
 };
 
 type SavedReply = { id: string; name: string; body: string; visibility: "public" | "internal"; scope: "organization" | "personal" };
@@ -48,6 +50,7 @@ type TicketAttachment = {
   contentType: string;
   sizeBytes: number;
   createdAt: string;
+  originTicketNumber?: string | null;
 };
 
 type TicketActivity = {
@@ -57,6 +60,7 @@ type TicketActivity = {
   details: Record<string, unknown>;
   reason: string | null;
   createdAt: string;
+  originTicketNumber?: string | null;
 };
 
 type DetailPayload = {
@@ -85,7 +89,7 @@ type TicketAssignee = { id: string; displayName: string };
 type TicketFollower = { userId: string; displayName: string; accessLevel: "view_only" | "contributor" };
 type AssignmentOptions = {
   teams: Array<{ id: string; key: string; name: string }>;
-  agents: Array<TicketAssignee & { teamIds: string[] }>;
+  agents: Array<TicketAssignee & { teamIds: string[]; openTicketCount: number }>;
 };
 type FollowerOptions = { requesters: TicketAssignee[] };
 type TicketAssignment = {
@@ -140,6 +144,11 @@ function statusNameFromKey(value: unknown): string {
 function activityTitle(event: TicketActivity): string {
   if (event.eventKey === "equipment_status_changed") return `Equipment ${String(event.details.to ?? "updated")}`;
   if (event.eventKey === "ticket_created") return "Ticket created";
+  if (event.eventKey === "merged_from") {
+    const sourceTitle = typeof event.details.sourceTitle === "string" ? ` · ${event.details.sourceTitle}` : "";
+    return `Merged from HD-${String(event.details.sourceTicketNumber ?? "another ticket")}${sourceTitle}`;
+  }
+  if (event.eventKey === "merged_into") return `Merged into HD-${String(event.details.targetTicketNumber ?? "another ticket")}`;
   if (event.eventKey === "ticket_claimed") return "Ticket claimed";
   if (event.eventKey === "ticket_assignment_changed") return "Assignment updated";
   if (event.eventKey === "ticket_details_changed") {
@@ -178,6 +187,7 @@ function AttachmentLinks({ attachments, ticketId, workspace, onPreview }: {
         <a href={"/api/tickets/" + encodeURIComponent(ticketId) + "/attachments/" + encodeURIComponent(attachment.id) + "?workspace=" + workspace.toLowerCase()} download={attachment.originalName}>
           <Paperclip size={13} /><span>{attachment.originalName}</span><small>{formatFileSize(attachment.sizeBytes)}</small>
         </a>
+        {attachment.originTicketNumber && <small>From HD-{attachment.originTicketNumber}</small>}
         {["application/pdf", "image/gif", "image/jpeg", "image/png", "image/webp", "text/plain"].includes(attachment.contentType) && <button type="button" className="ticket-attachment-preview" onClick={(event) => onPreview(attachment, event.currentTarget)} aria-label={`Preview ${attachment.originalName}`}><Eye size={13} />Preview</button>}
       </div> : <span className="ticket-attachment-local"><Paperclip size={13} /><span>{attachment.originalName}</span><small>{formatFileSize(attachment.sizeBytes)}</small></span>}
     </li>)}
@@ -276,6 +286,58 @@ export function TicketDetail({
     setPreviewAttachment(attachment);
   }
   const [activity, setActivity] = useState<TicketActivity[]>([]);
+  const [relatedTickets, setRelatedTickets] = useState<Array<{ id: string; ticketNumber: string; title: string }>>([]);
+  const [relatedNumber, setRelatedNumber] = useState("");
+  const [relatedError, setRelatedError] = useState("");
+  const [relatedBusy, setRelatedBusy] = useState(false);
+  const [mergeNumber, setMergeNumber] = useState("");
+  const [mergeBusy, setMergeBusy] = useState(false);
+  const [mergePreview, setMergePreview] = useState<{source:{number:string;title:string};target:{number:string;title:string};counts:{comments:number;attachments:number;activity:number}}|null>(null);
+  useEffect(() => {
+    if (!ticket.apiId || !isAuthenticated) return;
+    const controller = new AbortController();
+    void fetch(`/api/tickets/${ticket.apiId}/relations?workspace=${workspace.toLowerCase()}`, { credentials: "same-origin", signal: controller.signal })
+      .then(async (response) => response.ok ? response.json() as Promise<{ related: typeof relatedTickets }> : { related: [] })
+      .then((result) => { if (!controller.signal.aborted) setRelatedTickets(result.related); })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [ticket.apiId, workspace, isAuthenticated]);
+  async function linkRelated(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!ticket.apiId) return;
+    setRelatedBusy(true); setRelatedError("");
+    try {
+      const response = await fetch(`/api/tickets/${ticket.apiId}/relations`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspace: workspace.toLowerCase(), ticketNumber: relatedNumber.trim().toUpperCase() }) });
+      if (!response.ok) throw new Error("The related ticket could not be linked. Check the number and your access.");
+      const refreshed = await fetch(`/api/tickets/${ticket.apiId}/relations?workspace=${workspace.toLowerCase()}`, { credentials: "same-origin" });
+      if (!refreshed.ok) throw new Error("The ticket was linked, but the list could not be refreshed.");
+      setRelatedTickets(((await refreshed.json()) as { related: typeof relatedTickets }).related);
+      setRelatedNumber("");
+    } catch (reason) { setRelatedError(reason instanceof Error ? reason.message : "The ticket could not be linked."); }
+    finally { setRelatedBusy(false); }
+  }
+  async function previewMerge(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if(!ticket.apiId)return;
+    setMergeBusy(true);setRelatedError("");
+    try {
+      const response=await fetch(`/api/tickets/${ticket.apiId}/relations/merge-preview`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({workspace:workspace.toLowerCase(),targetTicketNumber:mergeNumber.trim().toUpperCase()})});
+      const payload=await response.json() as NonNullable<typeof mergePreview> & {message?:string|string[]};
+      if(!response.ok)throw new Error(Array.isArray(payload.message)?payload.message.join(" "):payload.message||"Merge preview unavailable.");
+      setMergePreview(payload);
+    }catch(error){setRelatedError(error instanceof Error?error.message:"Merge preview unavailable.");}
+    finally{setMergeBusy(false);}
+  }
+  async function mergeInto() {
+    if (!ticket.apiId || !mergePreview) return;
+    setMergeBusy(true); setRelatedError("");
+    try {
+      const response = await fetch(`/api/tickets/${ticket.apiId}/relations/merge`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspace: workspace.toLowerCase(), targetTicketNumber: `HD-${mergePreview.target.number}` }) });
+      const payload = await response.json().catch(() => null) as { targetTicketId?: string; message?: string | string[] } | null;
+      if (!response.ok || !payload?.targetTicketId) throw new Error(Array.isArray(payload?.message) ? payload.message.join(" ") : payload?.message ?? "The tickets could not be merged.");
+      window.location.assign(`/?workspace=${workspace.toLowerCase()}&page=${encodeURIComponent(workspace === "Admin" ? "All tickets" : "All team tickets")}&ticket=${payload.targetTicketId}`);
+    } catch (reason) { setMergePreview(null);setRelatedError(reason instanceof Error ? reason.message : "The tickets could not be merged."); setMergeBusy(false); }
+  }
   const [satisfactionEnabled, setSatisfactionEnabled] = useState(false);
   const [feedbackSubmitted, setFeedbackSubmitted] = useState(false);
   const [satisfactionFeedback, setSatisfactionFeedback] = useState<{ rating: number; comment: string | null; createdAt: string } | null>(null);
@@ -968,6 +1030,9 @@ export function TicketDetail({
   const filteredCoAssigneeCandidates = (assignmentOptions?.agents ?? []).filter((agent) =>
     agent.displayName.toLowerCase().includes(agentSearch.trim().toLowerCase()));
   const currentTeamAgents = (assignmentOptions?.agents ?? []).filter((agent) => agent.teamIds.includes(selectedTeamId));
+  const suggestedAgent = selectedTeamId === assignment.teamId
+    ? [...currentTeamAgents].sort((a, b) => a.openTicketCount - b.openTicketCount || a.displayName.localeCompare(b.displayName))[0]
+    : undefined;
   const assignmentChanged = selectedTeamId !== assignment.teamId
     || selectedPrimaryId !== (assignment.assigneeId ?? "")
     || selectedCoAssigneeIds.slice().sort().join(",") !== assignment.coAssignees.map((person) => person.id).sort().join(",");
@@ -998,6 +1063,20 @@ export function TicketDetail({
 
       {sendError && <div className="ticket-detail-error" role="alert">{sendError}</div>}
       {detailsSuccess && <div className="ticket-detail-success" role="status"><Check size={13} />{detailsSuccess}</div>}
+      {ticket.apiId && (relatedTickets.length > 0 || workspace !== "Requester" && permissions.includes("tickets.edit")) && <section className="panel ticket-related-panel" aria-labelledby="ticket-related-title">
+        <div className="panel-heading"><div><h2 id="ticket-related-title">Related tickets</h2><p>Requests connected to this issue</p></div></div>
+        {relatedTickets.length > 0 && <ul className="ticket-related-list">{relatedTickets.map((related) => <li key={related.id}><a href={`/?workspace=${workspace.toLowerCase()}&page=${encodeURIComponent(workspace === "Requester" ? "My requests" : workspace === "Admin" ? "All tickets" : "All team tickets")}&ticket=${related.id}`}>{`HD-${related.ticketNumber}`} · {related.title}</a></li>)}</ul>}
+        {workspace !== "Requester" && permissions.includes("tickets.edit") && <form className="ticket-related-form" onSubmit={(event) => void linkRelated(event)}><label><span className="sr-only">Related ticket number</span><input value={relatedNumber} onChange={(event) => setRelatedNumber(event.target.value)} placeholder="HD-123" pattern="HD-[0-9]+" required /></label><button className="secondary-button" disabled={relatedBusy}>Link ticket</button></form>}
+        {mergePreview && <AdminCreateModal title="Review ticket merge" eyebrow="TICKET MERGE" description="This action is permanent. The source ticket will redirect to the destination." onClose={()=>setMergePreview(null)} busy={mergeBusy}>
+          <div className="settings-collapsible-content"><p><strong>Source</strong> HD-{mergePreview.source.number} · {mergePreview.source.title}</p>
+            <p><strong>Destination</strong> HD-{mergePreview.target.number} · {mergePreview.target.title}</p>
+            <p>{mergePreview.counts.comments} replies and notes, {mergePreview.counts.attachments} attachments, {mergePreview.counts.activity} activity entries will move.</p>
+            <div className="form-actions"><button className="secondary-button" disabled={mergeBusy} onClick={()=>setMergePreview(null)}>Cancel</button><button className="primary-button" disabled={mergeBusy} onClick={()=>void mergeInto()}>{mergeBusy?"Merging…":"Confirm merge"}</button></div>
+          </div>
+        </AdminCreateModal>}
+        {workspace !== "Requester" && permissions.includes("tickets.edit") && permissions.includes("tickets.change_status") && <form className="ticket-related-form" onSubmit={(event) => void previewMerge(event)}><label><span className="sr-only">Destination ticket number</span><input value={mergeNumber} onChange={(event) => setMergeNumber(event.target.value)} placeholder="Destination HD-123" pattern="HD-[0-9]+" required /></label><button className="secondary-button" disabled={mergeBusy}>Preview merge</button></form>}
+        {relatedError && <p className="ticket-detail-error" role="alert">{relatedError}</p>}
+      </section>}
       {statusError && <div className="ticket-detail-error" role="alert">{statusError}</div>}
       {statusSuccess && <div className="ticket-detail-success" role="status"><Check size={13} />{statusSuccess}</div>}
 
@@ -1026,10 +1105,11 @@ export function TicketDetail({
             <label className="assignment-field"><span>Primary assignee</span>
               <select value={selectedPrimaryId} onChange={(event) => { setSelectedPrimaryId(event.target.value); setAssignmentSuccess(""); }}>
                 <option value="">Unassigned — team queue</option>
-                {currentTeamAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.displayName}</option>)}
+                {currentTeamAgents.map((agent) => <option key={agent.id} value={agent.id}>{agent.displayName} · {agent.openTicketCount} open</option>)}
               </select>
             </label>
           </div>
+          {suggestedAgent && <p className="assignment-suggestion">Suggested: {suggestedAgent.displayName} has {suggestedAgent.openTicketCount} open {suggestedAgent.openTicketCount === 1 ? "ticket" : "tickets"} in this team. Assignment remains your choice.</p>}
 
           {shouldOfferKeepPrevious && <label className="assignment-keep-option">
             <input type="checkbox" checked={keepPreviousPrimary} onChange={(event) => setKeepPreviousPrimary(event.target.checked)} />
@@ -1162,7 +1242,7 @@ export function TicketDetail({
               <div className="conversation-message-main">
                 <div className="conversation-message-header">
                   <strong>{comment.authorName.replace(" · internal note", "")}</strong>
-                  <span>{comment.isInternal ? <><LockKeyhole size={11} /> Internal note</> : "Reply"} · {commentDate(comment.createdAt)}</span>
+                  <span>{comment.isInternal ? <><LockKeyhole size={11} /> Internal note</> : "Reply"} · {commentDate(comment.createdAt)}{comment.originTicketNumber && ` · From HD-${comment.originTicketNumber}`}</span>
                 </div>
                 <p>{comment.body}</p>
                 <AttachmentLinks attachments={attachments.filter((attachment) => attachment.commentId === comment.id)} ticketId={ticket.apiId} workspace={workspace} onPreview={openAttachmentPreview} />
@@ -1181,6 +1261,7 @@ export function TicketDetail({
             <div className="ticket-activity-copy">
               <div className="ticket-activity-title-row"><strong>{activityTitle(event)}</strong><time dateTime={event.createdAt}>{formatDate(event.createdAt)}</time></div>
               <span className="ticket-activity-actor">{event.actorName}</span>
+              {event.originTicketNumber && <span className="ticket-activity-actor">From HD-{event.originTicketNumber}</span>}
               {event.reason && <p>Reason: {event.reason}</p>}
             </div>
           </li>)}

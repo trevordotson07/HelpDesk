@@ -31,6 +31,15 @@
             <p>Start a private, self-hosted ticketing app with Docker Compose.</p>
           </div>
 
+          <details class="setup-details" id="setup-walkthrough">
+            <summary>Walk me through setup</summary>
+            <div id="setup-guide" aria-live="polite">
+              <small id="setup-guide-progress"></small><h2 id="setup-guide-title"></h2><p id="setup-guide-text"></p>
+              <div class="setup-form"><button type="button" class="auth-secondary-button" id="guide-back">Back</button>
+              <button type="button" class="auth-primary-button" id="guide-next">Next</button>
+              <button type="button" class="auth-secondary-button" id="guide-close">Close guide</button></div>
+            </div>
+          </details>
           <section class="setup-status" aria-labelledby="runtime-heading">
             <div class="setup-status-heading">
               <span class="status-icon" aria-hidden="true">
@@ -104,6 +113,30 @@
               </label>
               <p>Node.js 24 and Docker Compose are required on this server. Keep this window open until the operation finishes.</p>
               <button class="auth-secondary-button" id="backup-submit" type="submit">Run backup action</button>
+            </form>
+          </details>
+
+          <details class="setup-details">
+            <summary>Incoming mailbox (optional)</summary>
+            <p>Connect a dedicated support mailbox. Messages wait for an administrator to review them before they create or update tickets. Use a separate mailbox, not a personal inbox.</p>
+            <form id="mailbox-form" class="setup-form">
+              <label class="auth-field" for="mailbox-provider">Provider
+                <select id="mailbox-provider"><option value="">Off</option><option value="gmail">Gmail app password</option><option value="imap">TLS IMAP</option><option value="microsoft_graph">Microsoft 365</option></select>
+              </label>
+              <div id="mailbox-imap-fields" hidden>
+                <label class="auth-field" for="mailbox-host">IMAP host (only for TLS IMAP)<input id="mailbox-host" type="text" placeholder="mail.example.org" autocomplete="off"></label>
+                <label class="auth-field" for="mailbox-port">TLS port<input id="mailbox-port" type="number" min="1" max="65535" value="993"></label>
+                <label class="auth-field" for="mailbox-username">Mailbox username<input id="mailbox-username" type="text" autocomplete="off"></label>
+                <label class="auth-field" for="mailbox-password">App password<input id="mailbox-password" type="password" autocomplete="new-password"></label>
+              </div>
+              <div id="mailbox-graph-fields" hidden>
+                <label class="auth-field" for="mailbox-tenant">Microsoft tenant ID<input id="mailbox-tenant" type="text" autocomplete="off"></label>
+                <label class="auth-field" for="mailbox-client">App registration client ID<input id="mailbox-client" type="text" autocomplete="off"></label>
+                <label class="auth-field" for="mailbox-secret">Client secret<input id="mailbox-secret" type="password" autocomplete="new-password"></label>
+                <label class="auth-field" for="mailbox-address">Dedicated mailbox address<input id="mailbox-address" type="email" autocomplete="off"></label>
+              </div>
+              <p>Microsoft 365 requires application Mail.Read permission scoped to this mailbox. Passwords are saved only in this installation’s private environment file.</p>
+              <button class="auth-secondary-button" id="mailbox-submit" type="submit">Save mailbox settings</button>
             </form>
           </details>
 

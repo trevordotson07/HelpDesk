@@ -38,6 +38,10 @@ export class NotificationOutboxService implements OnModuleInit, OnModuleDestroy 
             const message=row.payload as OutgoingEmail;
             const allowed=await this.database.query<{allowed:boolean}>(`SELECT NOT EXISTS(SELECT 1 FROM users WHERE lower(email)=lower($1) AND (is_active=false OR email_notifications=false)) AS allowed`,[message.to]);
             if(!allowed.rows[0]?.allowed) { await this.database.query(`UPDATE notification_outbox SET status='skipped',delivered_at=now(),last_error='Recipient disabled email or account' WHERE id=$1`,[row.id]);continue; }
+            if(row.event_key==='release_update'){
+              const enabled=await this.database.query<{enabled:boolean}>("SELECT email_enabled AS enabled FROM release_update_state WHERE id=1");
+              if(!enabled.rows[0]?.enabled){await this.database.query("UPDATE notification_outbox SET status='skipped',delivered_at=now(),last_error='Update email disabled' WHERE id=$1",[row.id]);continue;}
+            }
             if(!this.mailer.isConfigured)throw new Error('SMTP is not configured');
             await this.mailer.send(message);
           } else {

@@ -201,6 +201,35 @@ test("PostgreSQL migrations, ticket visibility, and assignment persistence flow"
     assert.equal(teamReport.teams.find(team => team.name === 'IT Support')?.total, 1);
     assert.equal(teamReport.volume.reduce((total, day) => total + day.created, 0), 1);
     await assert.rejects(reports.getReports(requester, 'requester'), ForbiddenException);
+    const page=await tickets.page(agent,"agent",25,0,{priorities:["normal"],statuses:[],teams:[],assignee:"any",scope:"all",overdue:false});
+    assert.ok(page.tickets.some(ticket=>ticket.id===createdTicket.id));
+    assert.equal(page.total,page.tickets.length);
+    const prior=await tickets.create(requester,input);
+    await database.query("UPDATE tickets SET created_at=now()-interval '10 days',resolved_at=now() WHERE id=$1",[prior.id]);
+    const day=new Date().toISOString().slice(0,10);
+    const filters={from:day,to:day,timeZone:"UTC",teamId:null,priority:null,statusKey:null};
+    const daily=await reports.getReports(agent,"agent",filters);
+    assert.equal(daily.summary.resolved,1);
+    assert.equal(daily.volume.reduce((sum,row)=>sum+row.resolved,0),1);
+    assert.equal(daily.summary.total,1);
+    const stream=await reports.exportReport(agent,"agent",filters);
+    let csv="";
+    for await(const chunk of stream)csv+=chunk;
+    assert.match(csv,/Tickets resolved in period/);
+    assert.match(csv,/Team workload/);
+    assert.match(csv,/Replacement laptop request/);
+    await database.query("DELETE FROM tickets WHERE id=$1",[prior.id]);
+    const {UpdatesService}=await import("../src/updates/updates.service.js");
+    const updates=new UpdatesService(database);
+    assert.equal((await updates.status()).channel,"stable");
+    await updates.configure({automatic:false,channel:"beta",emailEnabled:false});
+    assert.equal((await updates.status()).channel,"beta");
+    const {TutorialsController}=await import("../src/tutorials/tutorials.controller.js");
+    const tutorials=new TutorialsController(database);
+    await tutorials.save(requester,{guide:"requester",outcome:"completed"});
+    assert.equal((await tutorials.list(requester)).guides.find(g=>g.guide==="requester")?.outcome,"completed");
+    await assert.rejects(()=>tutorials.save(requester,{guide:"admin",outcome:"completed"}),ForbiddenException);
+
 
     // Exercise the actual reminder delivery query against PostgreSQL, including
     // users whose current permissions or email preferences no longer allow mail.
@@ -519,6 +548,23 @@ test("PostgreSQL migrations, ticket visibility, and assignment persistence flow"
     const persistedAgentDetail = await restartedTickets.get(agent, "agent", createdTicket.id);
     assert.equal(persistedAgentDetail.statusGroup, "resolved");
     assert.ok(persistedAgentDetail.comments.some((comment) => comment.body === "Internal procurement note for integration test."));
+    const sourceTicket = await restartedTickets.create(requester, validationModule.parseCreateTicket({
+      workspace: "requester", title: "Duplicate monitor issue", description: "Monitor flickers", categoryKey: "report_issue", priorityKey: "normal", customFields: {},
+    }));
+    const targetTicket = await restartedTickets.create(requester, validationModule.parseCreateTicket({
+      workspace: "requester", title: "Monitor issue", description: "Same display", categoryKey: "report_issue", priorityKey: "normal", customFields: {},
+    }));
+    await restartedTickets.addComment(requester, validationModule.parseAddComment({ workspace: "requester", body: "Additional detail", isInternal: false }), sourceTicket.id);
+    const { TicketRelationsController } = await import("../src/tickets/ticket-relations.controller.js");
+    const relations = new TicketRelationsController(database, restartedTickets);
+    const merged = await relations.merge(administrator, sourceTicket.id, { workspace: "admin", targetTicketNumber: `HD-${targetTicket.ticketNumber}` });
+    assert.equal(merged.targetTicketId, targetTicket.id);
+    assert.equal((await restartedTickets.get(requester, "requester", sourceTicket.id)).id, targetTicket.id);
+    assert.equal((await restartedTickets.list(requester, "requester")).some((ticket) => ticket.id === sourceTicket.id), false);
+    assert.ok((await restartedTickets.get(requester, "requester", targetTicket.id)).comments.some((comment) => comment.body === "Additional detail" && comment.originTicketNumber === sourceTicket.ticketNumber));
+    await assert.rejects(database.query("UPDATE tickets SET title='should fail' WHERE id=$1", [sourceTicket.id]), /read-only/);
+    const options = await restartedTickets.assignmentOptions(administrator, "admin", targetTicket.id);
+    assert.ok(options.agents.every((candidate) => Number.isFinite(candidate.openTicketCount)));
     const { DirectoryController } = await import("../src/auth/directory.controller.js");
     const directory = new DirectoryController(database);
     await database.query("INSERT INTO directory_accounts(directory_id,user_id,pending_email,pending_current_email,pending_observed_at) VALUES('cn=integration',$1,'new-requester@example.test',$2,now())",[requester.id,requester.email]);

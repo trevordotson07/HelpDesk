@@ -222,9 +222,15 @@ jobs:
           test -s "$linux_package/apps/backup/Dockerfile"
           test -s "$linux_package/scripts/scheduled-backup.mjs"
           test -s "$linux_package/docs/TEAMS_NOTIFICATIONS.md"
+          guide_names="$(node scripts/check-packaged-guides.mjs "$linux_package")"
           docker build --tag "$package_image" --file "$linux_package/apps/web/Dockerfile" "$linux_package"
           docker run --rm --entrypoint sh "$package_image" -c 'test -s /usr/share/nginx/html/THIRD_PARTY_NOTICES.md && test -n "$(find /usr/share/nginx/html/licenses -name "fontsource-variable-inter-*.txt" -print -quit)"'
 
+          docker run --rm --entrypoint sh "$package_image" -ec '
+            for name in $1; do test -s "/usr/share/nginx/html/guides/$name"; done
+            grep -R -q "Welcome to HelpDesk" /usr/share/nginx/html/assets
+            grep -R -q "Check GitHub releases" /usr/share/nginx/html/assets
+          ' -- "$guide_names"
           (cd dist && sha256sum helpdesk-* > SHA256SUMS)
 
       - name: Publish GitHub release
@@ -234,11 +240,13 @@ jobs:
         run: |
           set -euo pipefail
           version="$(node -p "JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).version")"
+          awk -v heading="## [$version]" 'index($0, heading)==1 {found=1; next} found && /^## / {exit} found {print}' CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
+          test -s "$RUNNER_TEMP/release-notes.md"
           prerelease_flag="--prerelease=false"
           if [[ "$version" == *-* ]]; then prerelease_flag="--prerelease=true"; fi
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" dist/* --clobber
-            gh release edit "$GITHUB_REF_NAME" "$prerelease_flag" --verify-tag
+            gh release edit "$GITHUB_REF_NAME" "$prerelease_flag" --notes-file "$RUNNER_TEMP/release-notes.md"
           else
-            gh release create "$GITHUB_REF_NAME" dist/* --title "HelpDesk $GITHUB_REF_NAME" --generate-notes --verify-tag "$prerelease_flag"
+            gh release create "$GITHUB_REF_NAME" dist/* --title "HelpDesk $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md" --verify-tag "$prerelease_flag"
           fi

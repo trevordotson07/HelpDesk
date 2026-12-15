@@ -73,7 +73,7 @@ async function main() {
       "pnpm-workspace.yaml",
     ];
     const apiFiles = ["Dockerfile", "dev.mjs", "package.json", "tsconfig.json", "src", "migrations"];
-    const webFiles = ["Dockerfile", "index.html", "nginx.conf", "package.json", "tsconfig.json", "vite.config.ts", "src"];
+    const webFiles = ["Dockerfile", "index.html", "nginx.conf", "package.json", "tsconfig.json", "vite.config.ts", "src", "public"];
     for (const item of rootFiles) await copyRequired(item, stagingRoot);
     for (const item of ["backup.mjs", "scheduled-backup.mjs", "check-uui-contrast.mjs", "copy-web-runtime-licenses.mjs"]) {
       await copyRequired(path.join("scripts", item), stagingRoot);
@@ -84,7 +84,7 @@ async function main() {
     await copyRequired(path.join("docs", "SETUP.md"), stagingRoot);
     await copyRequired(path.join("docs", "NGINX_PROXY_MANAGER.md"), stagingRoot);
     await copyRequired(path.join("docs", "BACKUP_RESTORE.md"), stagingRoot);
-    for (const item of ["DIRECTORY_SYNC.md", "EXTERNAL_SIGN_IN.md", "INBOUND_EMAIL.md", "TEAMS_NOTIFICATIONS.md"]) await copyRequired(path.join("docs", item), stagingRoot);
+    for (const item of ["DIRECTORY_SYNC.md", "EXTERNAL_SIGN_IN.md", "INBOUND_EMAIL.md", "TEAMS_NOTIFICATIONS.md", "FEATURES.md"]) await copyRequired(path.join("docs", item), stagingRoot);
     for (const item of ["lambda_function.py", "README.md"]) await copyRequired(path.join("integrations", "ses-inbound", item), stagingRoot);
     await copyFile(
       path.join(root, "apps", "setup", "web", "INTER-LICENSE.txt"),

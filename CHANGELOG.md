@@ -2,6 +2,52 @@
 
 This file describes changes that affect people installing or using HelpDesk. Version numbers use major.minor.patch; beta releases add a prerelease suffix.
 
+## [0.3.0-beta.3] — 2026-12-15
+
+### Guided help and updates
+
+- Added optional role-based workspace tutorials with progress saved per account, replay from the Help center, and a setup walkthrough in the local launcher.
+- Added illustrated, offline product guides for requesters, staff and administrators. Publishers can copy guides into organization articles.
+- Added administrator GitHub release checks, in-app update notices and optional email alerts. Stable releases are the default and beta notifications are opt-in. Updates remain a manual installation step.
+
+### Reliability and administration
+
+- Added server-side queue filtering and pagination, streaming CSV exports, clearer report period labels and equipment section filters.
+- Added a merge preview with source and destination details before confirming a permanent merge. Eligibility and permissions are checked again when merging.
+- Added article pagination, feedback and publisher summaries, along with staff-only published articles and local guide screenshots.
+- Added mailbox checkpoints, connection testing and a bounded historical scan. Scanned messages remain in the review queue and do not create tickets automatically.
+- Improved operations status when a queue cannot be queried, responsive layouts, page loading and keyboard access.
+
+### Validation and AI disclosure
+
+- Added regression coverage for release version ordering, database-backed queues and reports, tutorial permissions, and browser workflows. Local verification passed 199 API tests, a separate PostgreSQL integration run, 11 browser tests, type checks, contrast checks, Go tests and vetting, and isolated Compose backup and restore checks.
+- OpenAI Codex assisted with implementation, migrations, tests, screenshots and documentation. The project owner directed the features and reviewed selected earlier builds. These new changes still require the owner's manual review in the installed app.
+
+## [0.3.0-beta.2] — Development snapshot
+
+### Reliability
+
+- Added ticket page sizes and clearer report export scope. Reports block downloads while filters are loading or invalid.
+- Added keyboard focus containment in notifications and protected refreshes from stale responses.
+- Added scheduled backup status and mailbox review for rejected messages. Mail collection now processes additional batches beyond the first 200 messages.
+
+### Help center and agent queues
+
+- Added a searchable Help center with categories, requester-facing and staff-only articles, agent drafts, administrator publishing, and article suggestions while writing a ticket.
+- Added related-ticket links and duplicate merging for open tickets with the same requester and team. The original request, form answers, replies, attachments, and activity history move to the destination ticket; the original number redirects to it.
+- Added personal saved-view filters for status, team, assignee, and overdue work, plus a workload suggestion that leaves assignment in the agent's control.
+- Excluded merged source tickets from active queues and reports. Ticket retention waits to remove a destination until its merged source records are also eligible.
+
+### Mailbox and server status
+
+- Added optional Gmail app-password IMAP, generic TLS IMAP, and Microsoft 365 Graph mailbox polling, configured from the setup app or environment.
+- Incoming messages remain in an administrator review queue. Staff can inspect supported attachments, choose a ticket or create a request, and accept or reject messages; reviewed message content and attachments are then cleared from quarantine.
+- Added administrator status for the database, email and Teams delivery queues, mailbox polling, scheduled backups, and latest backup snapshot.
+
+### AI disclosure and review status
+
+- OpenAI Codex assisted with planning, implementation, migrations, interface changes, and documentation for these unreleased additions. The project owner directed the requested behavior. These additions still need owner review in the installed app before release.
+
 ## [0.2.0-beta.1] — 2026-12-10
 
 ### Sign-in and account management

@@ -32,6 +32,7 @@ services:
       TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-1}
       TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:-}
       ATTACHMENT_STORAGE_DIR: /var/lib/helpdesk/attachments
+      BACKUP_STATUS_DIR: /var/lib/helpdesk/backup-status
       ATTACHMENT_MAX_BYTES: ${ATTACHMENT_MAX_BYTES:-10485760}
       ATTACHMENT_ALLOWED_TYPES: ${ATTACHMENT_ALLOWED_TYPES:-*}
       SMTP_HOST: ${SMTP_HOST:-}
@@ -53,6 +54,17 @@ services:
       MICROSOFT_CLIENT_SECRET: ${MICROSOFT_CLIENT_SECRET:-}
       MICROSOFT_TENANT_ID: ${MICROSOFT_TENANT_ID:-}
       INBOUND_EMAIL_SECRET: ${INBOUND_EMAIL_SECRET:-}
+      INBOUND_MAIL_PROVIDER: ${INBOUND_MAIL_PROVIDER:-}
+      INBOUND_IMAP_HOST: ${INBOUND_IMAP_HOST:-}
+      INBOUND_IMAP_PORT: ${INBOUND_IMAP_PORT:-993}
+      INBOUND_IMAP_USERNAME: ${INBOUND_IMAP_USERNAME:-}
+      INBOUND_IMAP_PASSWORD: ${INBOUND_IMAP_PASSWORD:-}
+      INBOUND_IMAP_PASSWORD_BASE64: ${INBOUND_IMAP_PASSWORD_BASE64:-}
+      INBOUND_GRAPH_TENANT_ID: ${INBOUND_GRAPH_TENANT_ID:-}
+      INBOUND_GRAPH_CLIENT_ID: ${INBOUND_GRAPH_CLIENT_ID:-}
+      INBOUND_GRAPH_CLIENT_SECRET: ${INBOUND_GRAPH_CLIENT_SECRET:-}
+      INBOUND_GRAPH_CLIENT_SECRET_BASE64: ${INBOUND_GRAPH_CLIENT_SECRET_BASE64:-}
+      INBOUND_GRAPH_MAILBOX: ${INBOUND_GRAPH_MAILBOX:-}
       LDAP_SYNC_INTERVAL_MINUTES: ${LDAP_SYNC_INTERVAL_MINUTES:-0}
       LDAP_GROUP_ROLE_MAP: ${LDAP_GROUP_ROLE_MAP:-}
       LDAP_URL: ${LDAP_URL:-}
@@ -77,6 +89,7 @@ services:
       RETENTION_CHECK_INTERVAL_SECONDS: ${RETENTION_CHECK_INTERVAL_SECONDS:-3600}
     volumes:
       - attachments_data:/var/lib/helpdesk/attachments
+      - backup_status:/var/lib/helpdesk/backup-status:ro
     depends_on:
       database:
         condition: service_healthy
@@ -125,6 +138,7 @@ services:
     volumes:
       - attachments_data:/var/lib/helpdesk/attachments:ro
       - backup_data:/var/lib/helpdesk/backups
+      - backup_status:/var/lib/helpdesk/backup-status
       - ./.env:/run/helpdesk/.env:ro
     depends_on:
       database:
@@ -135,4 +149,5 @@ services:
 volumes:
   postgres_data:
   attachments_data:
+  backup_status:
   backup_data:

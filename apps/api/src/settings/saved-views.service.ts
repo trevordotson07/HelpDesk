@@ -8,6 +8,17 @@ import { DEFAULT_SAVED_VIEWS, parseSavedViews, type SavedViewInput } from "./sav
 export class SavedViewsService {
   constructor(private readonly database: DatabaseService) {}
 
+  async listTeams(user: AuthUser): Promise<{ teams: Array<{ id: string; name: string }> }> {
+    if (!hasPermission(user, "tickets.view_team") && !hasPermission(user, "tickets.view_all")) {
+      throw new ForbiddenException("You cannot view ticket teams.");
+    }
+    const result = await this.database.query<{ id: string; name: string }>(`
+      SELECT id, name FROM teams WHERE is_active = true AND ($1::boolean OR id = ANY($2::uuid[]))
+      ORDER BY lower(name), id
+    `, [hasPermission(user, "tickets.view_all"), user.teamIds]);
+    return { teams: result.rows };
+  }
+
   async list(user: AuthUser): Promise<SavedViewsResult> {
     if (!hasPermission(user, "tickets.view_team") && !hasPermission(user, "tickets.view_all")) {
       throw new ForbiddenException("You do not have permission to view organization saved views.");

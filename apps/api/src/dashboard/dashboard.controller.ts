@@ -1,4 +1,5 @@
-import { BadRequestException, Controller, Get, Query } from "@nestjs/common";
+import { Readable } from "node:stream";
+import { BadRequestException, Controller, Get, Query, StreamableFile } from "@nestjs/common";
 import { CurrentUser } from "@nestjs/authentication";
 import type { AuthUser } from "../auth/auth.types.js";
 import { parseWorkspace } from "../tickets/ticket.validation.js";
@@ -30,6 +31,12 @@ export class DashboardController {
     @Query("workspace") workspace: string | undefined,
   ) {
     return this.dashboard.getOverview(user, parseWorkspace(workspace ?? "requester"));
+  }
+
+  @Get("reports/export")
+  async export(@CurrentUser() user:AuthUser,@Query() query:Record<string,string>){
+    const rows=await this.dashboard.exportReport(user,parseWorkspace(query.workspace??'requester'),reportFilters(query));
+    return new StreamableFile(Readable.from(rows),{type:'text/csv; charset=utf-8',disposition:'attachment; filename="helpdesk-report.csv"'});
   }
 
   @Get("reports")

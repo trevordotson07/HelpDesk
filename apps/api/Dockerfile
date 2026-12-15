@@ -20,7 +20,7 @@ ENV NODE_ENV=production
 WORKDIR /app/apps/api
 
 COPY --from=build --chown=node:node /prod/api/ ./
-RUN mkdir -p /var/lib/helpdesk/attachments \
+RUN mkdir -p /var/lib/helpdesk/backup-status /var/lib/helpdesk/attachments \
   && chown -R node:node /var/lib/helpdesk
 
 USER node

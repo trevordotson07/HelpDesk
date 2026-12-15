@@ -1809,3 +1809,8 @@ html[data-theme="dark"], html[data-theme="dark"] body { background: #171717; col
   .app-shell .activity-rail:has(.notification-center) { width: min(390px, 100vw); }
 }
 @media (max-width: 760px) { .app-shell.app-shell-rail-open { display: block; } }
+.app-shell .settings-search { width: min(100%, 26rem); min-height: 40px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--page); color: inherit; font: inherit; }
+.tutorial-floating { position:fixed; z-index:50; right:20px; bottom:20px; width:min(390px,calc(100vw - 40px)); }
+.tutorial-floating .request-modal { width:100%; max-height:calc(100vh - 40px); overflow:auto; box-shadow:0 8px 30px #0004; }
+.tutorial-target { outline:3px solid var(--accent, #5279e7); outline-offset:2px; }
+@media (prefers-reduced-motion: reduce) { .tutorial-floating * { scroll-behavior:auto !important; } }

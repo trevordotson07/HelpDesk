@@ -203,6 +203,7 @@ test("agent dashboard reports scoped response targets at risk or breached", asyn
     responseBreached: 1,
     resolutionAtRisk: 0,
     resolutionBreached: 0,
+    overdueTicketIds: ["breach-id"],
     attentionTickets: [
       { ticketId: "breach-id", ticketNumber: "42", title: "Overdue", teamName: "IT Support", response: "breached", resolution: null },
       { ticketId: "risk-id", ticketNumber: "41", title: "Due soon", teamName: "IT Support", response: "at_risk", resolution: null },

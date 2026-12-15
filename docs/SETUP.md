@@ -134,6 +134,14 @@ docker compose up -d
 
 After the services restart, an administrator can choose which ticket events send email in **Admin Workspace → Settings → Email notifications**. Treat SMTP credentials in `.env` as secrets.
 
+## Optional: review requests from a support mailbox
+
+To receive requests by email, configure a dedicated mailbox in the setup app's **Incoming mailbox** section. HelpDesk supports Gmail with an app password, a generic TLS IMAP mailbox, or Microsoft 365 through Graph. The wizard stores the credentials in the installation's private `.env` file; after saving, choose **Start HelpDesk** to apply the configuration.
+
+Messages go to **Admin Workspace → Settings → Incoming mailbox** for review. HelpDesk does not create tickets directly from incoming mail. Administrators can inspect supported attachments, confirm the sender, then create a request or add a reply to a ticket the sender can access. Because the From address can be forged, verify the sender independently before accepting a message. See the [inbound email guide](INBOUND_EMAIL.md) for provider setup and Microsoft mailbox permissions.
+
+Administrators can see mailbox polling, delivery, database, and scheduled backup status in **Admin Workspace → Settings → Server operations**. This is an operational summary, not a substitute for keeping backups somewhere separate from the server and periodically testing a restore.
+
 ## Optional: install without the guided setup app
 
 The release package also supports Docker Compose directly. Use this if you prefer to edit the server configuration yourself.
@@ -210,3 +218,9 @@ If the problem continues, open an [issue on GitHub](https://github.com/trevordot
 - [Nginx Proxy Manager and HTTPS](NGINX_PROXY_MANAGER.md)
 - [Back up and restore tickets and attachments](BACKUP_RESTORE.md)
 - [Security policy](../SECURITY.md)
+
+## In-app guidance and release alerts
+
+The setup launcher includes **Walk me through setup**. After signing in, users can take or skip a workspace tutorial and replay it from the Help center. Product guides include screenshots and are available without an internet connection.
+
+Administrators can review **Settings → Updates** for GitHub release checks. Stable releases are selected by default. Enable the beta channel to include prereleases and optionally enable email alerts after configuring SMTP. The server needs outbound HTTPS access to GitHub. Back up the database, attachments and matching configuration before upgrading. Follow the release's installation instructions to apply an update manually.

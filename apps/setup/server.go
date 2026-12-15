@@ -80,7 +80,21 @@ func (s *setupServer) Handler(assets embed.FS) http.Handler {
 	mux.Handle("POST /api/start", s.requireLocalToken(http.HandlerFunc(s.handleStart)))
 	mux.Handle("POST /api/stop", s.requireLocalToken(http.HandlerFunc(s.handleStop)))
 	mux.Handle("POST /api/backup", s.requireLocalToken(http.HandlerFunc(s.handleBackup)))
+	mux.Handle("POST /api/mailbox", s.requireLocalToken(http.HandlerFunc(s.handleMailbox)))
 	return s.securityHeaders(mux)
+}
+
+func (s *setupServer) handleMailbox(w http.ResponseWriter, r *http.Request) {
+	var request mailboxRequest
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil { writeJSON(w,http.StatusBadRequest,map[string]string{"message":"Check the mailbox fields and try again."}); return }
+	s.mu.RLock()
+	busy := s.state.Phase == "building" || s.state.Phase == "checking" || s.state.Phase == "maintenance"
+	s.mu.RUnlock()
+	if busy { writeJSON(w,http.StatusConflict,map[string]string{"message":"Wait for the current setup action to finish."}); return }
+	if err := saveMailboxEnvironment(s.root,request); err != nil { writeJSON(w,http.StatusBadRequest,map[string]string{"message":err.Error()}); return }
+	writeJSON(w,http.StatusOK,map[string]string{"message":"Incoming mailbox settings saved. Use Start HelpDesk to apply them."})
 }
 
 func (s *setupServer) securityHeaders(next http.Handler) http.Handler {

@@ -27,6 +27,10 @@ const backupForm = document.querySelector("#backup-form");
 const backupAction = document.querySelector("#backup-action");
 const backupFolder = document.querySelector("#backup-folder");
 const backupSubmit = document.querySelector("#backup-submit");
+const mailboxForm = document.querySelector("#mailbox-form");
+const mailboxProvider = document.querySelector("#mailbox-provider");
+const mailboxImapFields = document.querySelector("#mailbox-imap-fields");
+const mailboxGraphFields = document.querySelector("#mailbox-graph-fields");
 
 const busyPhases = new Set(["downloading", "building", "checking", "stopping", "starting_runtime", "maintenance"]);
 let generatedSetupToken = "";
@@ -36,6 +40,27 @@ let appPortEdited = false;
 
 appURLInput.addEventListener("input", () => { appAddressEdited = true; });
 appPortInput.addEventListener("input", () => { appPortEdited = true; });
+mailboxProvider.addEventListener("change", () => {
+  mailboxImapFields.hidden = mailboxProvider.value !== "gmail" && mailboxProvider.value !== "imap";
+  mailboxGraphFields.hidden = mailboxProvider.value !== "microsoft_graph";
+});
+mailboxForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const field = (id) => document.querySelector(id).value.trim();
+  document.querySelector("#mailbox-submit").disabled = true;
+  try {
+    const result = await sendJSON("/api/mailbox", {
+      provider: mailboxProvider.value, host: field("#mailbox-host"), port: Number(field("#mailbox-port")),
+      username: field("#mailbox-username"), password: document.querySelector("#mailbox-password").value,
+      tenantId: field("#mailbox-tenant"), clientId: field("#mailbox-client"), clientSecret: document.querySelector("#mailbox-secret").value,
+      mailbox: field("#mailbox-address"),
+    });
+    document.querySelector("#mailbox-password").value = "";
+    document.querySelector("#mailbox-secret").value = "";
+    setProgress(result.message ?? "Mailbox settings saved.", "ready");
+  } catch (error) { setProgress(error.message ?? "Mailbox settings could not be saved.", "error"); }
+  finally { document.querySelector("#mailbox-submit").disabled = false; }
+});
 
 function applyTheme(theme) {
   page.classList.toggle("theme-dark", theme === "dark");
@@ -238,3 +263,27 @@ copyToken.addEventListener("click", async () => {
 void refreshStatus();
 pollTimer = window.setInterval(() => void refreshStatus(), 2500);
 window.addEventListener("pagehide", () => window.clearInterval(pollTimer), { once: true });
+
+// The walkthrough explains the local controls without starting services or revealing secrets.
+const setupGuideSteps = [
+  ["Check the runtime", "HelpDesk needs Docker Compose. Install and start a compatible runtime, then check again."],
+  ["Choose an address", "Use localhost for this computer or the server's LAN address for other devices. A public HTTPS domain requires a separately configured reverse proxy."],
+  ["Choose a port", "The default web port is 8080. If it is already in use, choose another unused port and include it in the address."],
+  ["Start HelpDesk", "Choose Install and start HelpDesk. Keep this page open while the images build and services become healthy."],
+  ["Create the first administrator", "Open the HelpDesk address after startup. Copy the private setup token into the first-admin form. Keep the token private."],
+  ["Review optional setup", "Configure backups, mail and other integrations when needed. Verify a backup and test sign-in before inviting users."]
+];
+let setupGuideIndex=0;
+const guide=document.querySelector("#setup-walkthrough");
+function renderSetupGuide(){
+  const [title,description]=setupGuideSteps[setupGuideIndex];
+  document.querySelector("#setup-guide-title").textContent=title;
+  document.querySelector("#setup-guide-text").textContent=description;
+  document.querySelector("#setup-guide-progress").textContent=`Step ${setupGuideIndex+1} of ${setupGuideSteps.length}`;
+  document.querySelector("#guide-back").disabled=setupGuideIndex===0;
+  document.querySelector("#guide-next").textContent=setupGuideIndex===setupGuideSteps.length-1?"Finish":"Next";
+}
+document.querySelector("#guide-back").addEventListener("click",()=>{setupGuideIndex=Math.max(0,setupGuideIndex-1);renderSetupGuide();});
+document.querySelector("#guide-next").addEventListener("click",()=>{if(setupGuideIndex===setupGuideSteps.length-1){guide.open=false;setupGuideIndex=0;}else setupGuideIndex++;renderSetupGuide();});
+document.querySelector("#guide-close").addEventListener("click",()=>{guide.open=false;});
+renderSetupGuide();

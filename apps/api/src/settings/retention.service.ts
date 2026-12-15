@@ -111,6 +111,10 @@ export class RetentionService implements OnModuleInit, OnModuleDestroy {
         JOIN ticket_statuses status ON status.id = ticket.status_id
         WHERE status.state_group = 'closed'
           AND ticket.closed_at <= now() - make_interval(days => $1)
+          AND NOT EXISTS (
+            SELECT 1 FROM tickets merged_source
+            WHERE merged_source.merged_into_ticket_id = ticket.id
+          )
         ORDER BY ticket.closed_at, ticket.id
         LIMIT $2
         FOR UPDATE OF ticket SKIP LOCKED

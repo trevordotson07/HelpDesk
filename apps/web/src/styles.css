@@ -50,6 +50,8 @@
 
 * { box-sizing: border-box; }
 html, body, #root { min-width: 320px; min-height: 100%; margin: 0; }
+html[data-theme="dark"], html[data-theme="dark"] body { background: #2b2b2d; color-scheme: dark; }
+html[data-theme="light"], html[data-theme="light"] body { background: #fff; color-scheme: light; }
 button, input, select, textarea { font: inherit; }
 button { color: inherit; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid #6daafa; outline-offset: 2px; }
@@ -76,7 +78,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   background: var(--page);
   color: var(--text);
   font-family: var(--font);
-  transition: background-color 160ms ease, color 160ms ease;
 }
 .theme-dark {
   --page: #2b2b2d;
@@ -1398,3 +1399,112 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .auth-page .auth-message-state h1 { font-size: var(--uui-type-24); }
 .auth-page .auth-kicker,
 .auth-page .auth-brand-copy small { font-size: var(--uui-type-12); }
+.knowledge-page { display: grid; gap: 20px; min-width: 0; }
+.knowledge-filters { display: flex; gap: 12px; padding: 16px; }
+.knowledge-filters label { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 0 12px; }
+.knowledge-filters input { min-width: 0; width: 100%; border: 0; background: transparent; color: var(--text); padding: 12px 0; font: inherit; outline: none; }
+.knowledge-filters select { max-width: 240px; }
+.knowledge-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; }
+.knowledge-card { display: flex; gap: 14px; min-width: 0; padding: 20px; text-align: left; color: var(--text); cursor: pointer; }
+.knowledge-card > svg { flex: 0 0 auto; color: var(--accent); }
+.knowledge-card > span { display: grid; gap: 6px; min-width: 0; }
+.knowledge-card small, .knowledge-article-heading small { color: var(--muted); }
+.knowledge-card strong { font-size: 16px; }
+.knowledge-card span span { color: var(--secondary); line-height: 1.5; overflow-wrap: anywhere; }
+.knowledge-empty { text-align: center; padding: 44px 20px; }
+.knowledge-empty svg { color: var(--muted); }
+.knowledge-category-form { display: flex; align-items: end; gap: 12px; padding: 18px; }
+.knowledge-category-form label { display: grid; flex: 1; gap: 6px; }
+.knowledge-article { padding: 24px; }
+.knowledge-article-heading { display: flex; justify-content: space-between; gap: 16px; margin: 24px 0; }
+.knowledge-article-heading h2 { margin: 8px 0 0; overflow-wrap: anywhere; }
+.knowledge-body { max-width: 76ch; line-height: 1.65; overflow-wrap: anywhere; }
+.knowledge-body p, .knowledge-body ul { margin: 0 0 1em; }
+.knowledge-body h2, .knowledge-body h3 { margin: 1.3em 0 .5em; }
+.knowledge-suggestions { display: grid; gap: 6px; border: 1px solid var(--border); border-radius: 10px; background: var(--soft); padding: 12px 14px; }
+.knowledge-suggestions strong { font-size: 14px; }
+.knowledge-suggestions a { color: var(--accent); font-size: 14px; }
+@media (max-width: 600px) { .knowledge-filters, .knowledge-category-form { flex-direction: column; align-items: stretch; } .knowledge-filters select { max-width: none; } .knowledge-article { padding: 18px; } }
+.ticket-related-panel { display: grid; gap: 14px; padding: 18px 20px; }
+.ticket-related-list { display: grid; gap: 8px; margin: 0; padding-left: 20px; }
+.ticket-related-list a { color: var(--accent); overflow-wrap: anywhere; }
+.ticket-related-form { display: flex; flex-wrap: wrap; gap: 10px; }
+.ticket-related-form input { min-width: 150px; }
+.operations-content { display: grid; gap: 14px; padding-top: 14px; }
+.operations-content > .quiet-button { justify-self: start; }
+.operations-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0; }
+.operations-grid > div { min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.operations-grid dt { color: var(--muted); font-size: var(--uui-type-12); }
+.operations-grid dd { margin: 4px 0 0; color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.operations-content .settings-hint { margin: 0; color: var(--muted); font-size: var(--uui-type-12); }
+.saved-view-extra-filters { display: grid; gap: 12px; }
+.saved-view-extra-filters fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.saved-view-extra-filters legend { margin-bottom: 8px; font-weight: 600; }
+.saved-view-extra-filters legend small { color: var(--muted); font-weight: 400; }
+.saved-view-overdue { display: flex; align-items: center; gap: 8px; }
+.assignment-suggestion { margin: 0; color: var(--muted); font-size: var(--uui-type-12); }
+@media (max-width: 600px) { .operations-grid { grid-template-columns: 1fr; } }
+.inbound-mail-item { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--border); border-radius: 10px; }
+.inbound-mail-item header { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.inbound-mail-item header small, .inbound-mail-item p { color: var(--muted); }
+.inbound-mail-item p { margin: 0; overflow-wrap: anywhere; }
+.inbound-mail-body { white-space: pre-wrap; max-height: 180px; overflow: auto; }
+.inbound-mail-files { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); }
+.inbound-mail-files a { padding: 5px 8px; border: 1px solid var(--border); border-radius: 7px; color: var(--accent); overflow-wrap: anywhere; }
+.inbound-mail-actions { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
+.inbound-mail-actions label { display: grid; gap: 5px; min-width: min(100%, 260px); color: var(--muted); }
+.inbound-mail-actions input { width: 100%; padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); }
+
+/* The notification panel is a responsive drawer, separate from the dashboard's old insight rail. */
+.topbar-notifications { position: relative; }
+.notification-scrim { position: fixed; z-index: 20; inset: 0; width: 100%; height: 100%; border: 0; background: rgb(17 18 20 / 34%); cursor: default; animation: notification-scrim-in 120ms ease-out both; }
+.notification-drawer.activity-rail { position: fixed; z-index: 21; inset: 0 0 0 auto; display: block; width: min(440px, 100vw); height: 100dvh; min-height: 0; overflow: auto; border: 0; border-left: 1px solid var(--border); background: var(--surface); padding: 24px 20px; box-shadow: -18px 0 48px rgb(12 14 18 / 18%); animation: notification-drawer-in 160ms ease-out both; }
+.notification-drawer .rail-section { padding: 0; border: 0; }
+.notification-drawer .rail-heading { align-items: flex-start; margin: 0; padding-bottom: 18px; border-bottom: 1px solid var(--border); }
+.notification-drawer .rail-heading h2 { font-size: 20px; font-weight: 650; letter-spacing: -0.3px; }
+.notification-drawer .rail-heading p { margin: 5px 0 0; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.notification-drawer .rail-close { flex: 0 0 auto; width: 34px; height: 34px; border: 1px solid var(--border); border-radius: 9px; }
+.notification-center { display: grid; min-height: 200px; align-content: start; gap: 12px; padding-top: 16px; }
+.notification-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.notification-toolbar-count { color: var(--muted); font-size: 12px; font-weight: 550; }
+.notification-mark-all { display: inline-flex; min-height: 32px; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--secondary); padding: 0 10px; font-size: 12px; font-weight: 550; cursor: pointer; }
+.notification-mark-all:hover { border-color: var(--border-strong); background: var(--hover); color: var(--text); }
+.notification-feedback { display: flex; align-items: flex-start; gap: 8px; margin: 0; border: 1px solid color-mix(in srgb, var(--red) 30%, var(--border)); border-radius: 9px; background: color-mix(in srgb, var(--red) 8%, var(--surface)); color: var(--secondary); padding: 11px 12px; font-size: 12px; line-height: 1.45; }
+.notification-feedback svg { flex: 0 0 auto; color: var(--red); }
+.notification-feed { display: grid; gap: 8px; }
+.notification-feed-item { display: grid; grid-template-columns: 34px minmax(0, 1fr) 30px; align-items: start; gap: 11px; min-width: 0; padding: 13px 12px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); }
+.notification-feed-item.is-unread { border-color: color-mix(in srgb, var(--blue-dark) 35%, var(--border)); background: color-mix(in srgb, var(--blue-soft) 46%, var(--surface)); }
+.notification-feed-icon { display: grid; width: 34px; height: 34px; place-items: center; border-radius: 10px; background: var(--muted-surface); color: var(--secondary); }
+.notification-feed-item.is-unread .notification-feed-icon { background: color-mix(in srgb, var(--blue) 18%, var(--surface)); color: var(--blue-dark); }
+.theme-dark .notification-feed-item.is-unread .notification-feed-icon { color: #a9d6ed; }
+.notification-feed-content { display: grid; min-width: 0; gap: 5px; }
+.notification-feed-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.notification-feed-top strong { overflow: hidden; color: var(--secondary); font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.notification-unread-dot { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: var(--blue-dark); }
+.notification-ticket-link { width: fit-content; max-width: 100%; border: 0; background: transparent; color: var(--text); padding: 0; font-size: 14px; font-weight: 600; line-height: 1.4; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.notification-ticket-link:hover { color: var(--blue-dark); text-decoration: underline; text-underline-offset: 2px; }
+.notification-feed-meta, .notification-feed-content time { color: var(--muted); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
+.notification-read-button { display: grid; width: 30px; height: 30px; place-items: center; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--secondary); cursor: pointer; }
+.notification-read-button:hover { border-color: var(--green); color: var(--green); }
+.notification-empty { display: grid; justify-items: center; gap: 9px; margin-top: 26px; padding: 28px 20px; border: 1px dashed var(--border-strong); border-radius: 12px; background: var(--soft); text-align: center; }
+.notification-empty-icon { display: grid; width: 48px; height: 48px; place-items: center; border-radius: 14px; background: var(--muted-surface); color: var(--secondary); }
+.notification-empty strong { color: var(--text); font-size: 14px; }
+.notification-empty p { max-width: 28ch; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+@keyframes notification-drawer-in { from { opacity: .72; transform: translateX(14px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes notification-scrim-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .notification-drawer.activity-rail, .notification-scrim { animation: none; } }
+
+.equipment-page [hidden] { display: none !important; }
+.equipment-tabs, .equipment-filters { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
+.equipment-tabs { border-bottom: 1px solid var(--border, #7775); padding-bottom: 8px; }
+.equipment-tabs button { padding: 9px 16px; border-radius: 8px; }
+.equipment-tabs button[aria-current="page"] { background: var(--surface-raised, #7772); font-weight: 650; }
+.equipment-filters label { display: grid; gap: 6px; min-width: 0; }
+.equipment-filters label:first-child { flex: 1 1 220px; }
+
+.updates-content { display: grid; gap: 16px; }
+.updates-content p { margin: 0; }
+.updates-content label { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.updates-content select { width: auto; max-width: 100%; }
+.updates-content > button { justify-self: start; }
+.updates-content pre { white-space: pre-wrap; overflow-wrap: anywhere; }

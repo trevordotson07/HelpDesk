@@ -1,3 +1,5 @@
+import { DatabaseService } from "../database/database.service.js";
+import { slaStateForTicket } from "../settings/sla-calendar.js";
 import { AutomationService } from "./automation.service.js";
 import { BadRequestException, ForbiddenException, Injectable, Optional } from "@nestjs/common";
 import type { AuthUser } from "../auth/auth.types.js";
@@ -16,11 +18,39 @@ export class TicketsService {
     @Optional() private readonly notifications?: TicketNotificationsService,
     @Optional() private readonly settings?: OrganizationSettingsService,
     @Optional() private readonly automation?: AutomationService,
+    @Optional() private readonly database?: DatabaseService,
   ) {}
 
-  list(user: AuthUser, workspace: WorkspaceRole): Promise<TicketView[]> {
+  list(user: AuthUser, workspace: WorkspaceRole, limit = 200, offset = 0): Promise<TicketView[]> {
     this.requireRole(user, workspace);
-    return this.tickets.listForWorkspace(user, workspace);
+    return this.tickets.listForWorkspace(user, workspace, limit, offset);
+  }
+
+  async page(user:AuthUser,workspace:WorkspaceRole,limit:number,offset:number,filter:{priorities:string[];statuses:string[];teams:string[];assignee:string;scope:string;overdue:boolean}){
+    this.requireRole(user,workspace);
+    let overdueIds:string[]|null=null;
+    if(filter.overdue){
+      overdueIds=[];
+      if(this.database && this.settings && workspace!=='requester'){
+        const {sla,businessCalendar}=await this.settings.get();
+        if(sla.enabled){
+          const rows=(await this.database.query<{id:string;created_at:Date;first_response_at:Date|null;periods:Array<{startedAt:string;endedAt:string|null}>}>(`
+            SELECT t.id,t.created_at,t.first_response_at,COALESCE(jsonb_agg(jsonb_build_object('startedAt',w.started_at,'endedAt',w.ended_at))
+              FILTER(WHERE w.id IS NOT NULL),'[]') AS periods FROM tickets t JOIN ticket_statuses s ON s.id=t.status_id
+            LEFT JOIN ticket_wait_periods w ON w.ticket_id=t.id WHERE t.merged_into_ticket_id IS NULL
+              AND s.state_group NOT IN ('resolved','closed','cancelled')
+              AND ($1::text='admin' OR t.routed_team_id=ANY($2::uuid[]) OR t.primary_assignee_id=$3
+                OR EXISTS(SELECT 1 FROM ticket_co_assignees c WHERE c.ticket_id=t.id AND c.user_id=$3))
+            GROUP BY t.id
+          `,[workspace,user.teamIds,user.id])).rows;
+          const now=new Date();
+          overdueIds=rows.filter(r=>{const state=slaStateForTicket(r.created_at,r.first_response_at,now,sla,businessCalendar,
+            r.periods.map(p=>({startedAt:new Date(p.startedAt),endedAt:p.endedAt?new Date(p.endedAt):null})));
+            return state.response==='breached'||state.resolution==='breached';}).map(r=>r.id);
+        }
+      }
+    }
+    return this.tickets.pageForWorkspace(user,workspace,limit,offset,{...filter,overdueIds});
   }
 
   search(user: AuthUser, workspace: WorkspaceRole, query: string): Promise<TicketView[]> {

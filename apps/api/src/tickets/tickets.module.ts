@@ -22,10 +22,13 @@ import { TeamsNotificationsController } from "./teams-notifications.controller.j
 import { TeamsWebhookService } from "./teams-webhook.service.js";
 import { NotificationOutboxService } from "./notification-outbox.service.js";
 import { NotificationOutboxController } from "./notification-outbox.controller.js";
+import { TicketRelationsController } from "./ticket-relations.controller.js";
+import { InboundMailboxController } from "./inbound-mailbox.controller.js";
+import { InboundMailboxService } from "./inbound-mailbox.service.js";
 
 @Module({
   imports: [DatabaseModule, OrganizationSettingsModule, FormsModule, MailerModule],
-  controllers: [UserNotificationsController, InboundMailController, AutomationController, EquipmentController, TeamsNotificationsController, NotificationOutboxController, TicketsController, SavedRepliesController],
-  providers: [UserRepository, AutomationService, TeamsWebhookService, NotificationOutboxService, TicketsRepository, TicketsService, AttachmentsService, TicketNotificationsService, TicketAutoCloseService, TicketSlaAlertsService, SavedRepliesService],
+  controllers: [UserNotificationsController, InboundMailController, InboundMailboxController, AutomationController, EquipmentController, TeamsNotificationsController, NotificationOutboxController, TicketsController, TicketRelationsController, SavedRepliesController],
+  providers: [UserRepository, AutomationService, InboundMailboxService, TeamsWebhookService, NotificationOutboxService, TicketsRepository, TicketsService, AttachmentsService, TicketNotificationsService, TicketAutoCloseService, TicketSlaAlertsService, SavedRepliesService],
 })
 export class TicketsModule {}

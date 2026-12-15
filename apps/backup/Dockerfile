@@ -10,7 +10,7 @@ RUN apt-get update \
   && apt-get update \
   && apt-get install -y --no-install-recommends postgresql-client-18 \
   && rm -rf /var/lib/apt/lists/* \
-  && mkdir -p /var/lib/helpdesk/backups \
+  && mkdir -p /var/lib/helpdesk/backups /var/lib/helpdesk/backup-status \
   && chown -R node:node /var/lib/helpdesk
 COPY --chown=node:node scripts/scheduled-backup.mjs /app/scheduled-backup.mjs
 CMD ["node", "/app/scheduled-backup.mjs"]

@@ -22,3 +22,6 @@ node_modules/
 __pycache__/
 test-results/
 playwright-report/
+
+Untitled-UI-Design-System-Export*.zip
+.uui-export-staging/

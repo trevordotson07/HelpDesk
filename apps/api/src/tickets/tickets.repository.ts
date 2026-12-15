@@ -19,6 +19,7 @@ interface TicketAttachmentRow {
   size_bytes: string | number;
   created_at: Date;
   storage_key?: string;
+  origin_ticket_number?: string | null;
 }
 
 interface TicketRow {
@@ -46,6 +47,7 @@ interface TicketRow {
   custom_fields: Record<string, unknown>;
   created_at: Date;
   updated_at: Date;
+  merged_into_ticket_id?: string | null;
 }
 
 @Injectable()
@@ -81,7 +83,7 @@ export class TicketsRepository {
     return result.rows[0]?.allowed === true;
   }
 
-  async listForWorkspace(user: AuthUser, workspace: WorkspaceRole): Promise<TicketView[]> {
+  async listForWorkspace(user: AuthUser, workspace: WorkspaceRole, limit = 200, offset = 0): Promise<TicketView[]> {
     const result = await this.database.query<TicketRow>(`
       SELECT
         t.id,
@@ -115,7 +117,7 @@ export class TicketsRepository {
       JOIN ticket_statuses status ON status.id = t.status_id
       JOIN teams team ON team.id = t.routed_team_id
       LEFT JOIN users assignee ON assignee.id = t.primary_assignee_id
-      WHERE
+      WHERE t.merged_into_ticket_id IS NULL AND (
         $3::text = 'admin'
         OR (
           $3::text = 'agent'
@@ -132,11 +134,43 @@ export class TicketsRepository {
             OR EXISTS (SELECT 1 FROM ticket_followers tf WHERE tf.ticket_id = t.id AND tf.user_id = $1)
           )
         )
+      )
       ORDER BY t.updated_at DESC, t.ticket_number DESC
-      LIMIT 200
-    `, [user.id, user.teamIds, workspace]);
+      LIMIT $4 OFFSET $5
+    `, [user.id, user.teamIds, workspace, limit, offset]);
 
     return result.rows.map((row) => this.toView(row));
+  }
+
+  async pageForWorkspace(user:AuthUser,workspace:WorkspaceRole,limit:number,offset:number,filter:{priorities:string[];statuses:string[];teams:string[];assignee:string;scope:string;overdueIds:string[]|null}) {
+    const result=await this.database.query<TicketRow & {total:string}>(`
+      SELECT t.id,t.ticket_number::text,t.title,t.description,t.requester_id,requester.display_name AS requester_name,
+        category.key AS category_key,category.name AS category_name,priority.key AS priority_key,priority.name AS priority_name,
+        status.key AS status_key,status.name AS status_name,status.state_group AS status_group,
+        team.key AS team_key,team.id AS team_id,team.name AS team_name,t.primary_assignee_id AS assignee_id,
+        assignee.display_name AS assignee_name,t.primary_assignee_id=$1 AS is_primary_assignee,
+        EXISTS(SELECT 1 FROM ticket_followers f WHERE f.ticket_id=t.id AND f.user_id=$1) AS is_following,
+        EXISTS(SELECT 1 FROM ticket_co_assignees c WHERE c.ticket_id=t.id AND c.user_id=$1) AS is_co_assignee,
+        t.custom_fields,t.created_at,t.updated_at,count(*) OVER()::text AS total
+      FROM tickets t JOIN users requester ON requester.id=t.requester_id
+      JOIN ticket_categories category ON category.id=t.category_id JOIN ticket_priorities priority ON priority.id=t.priority_id
+      JOIN ticket_statuses status ON status.id=t.status_id JOIN teams team ON team.id=t.routed_team_id
+      LEFT JOIN users assignee ON assignee.id=t.primary_assignee_id
+      WHERE t.merged_into_ticket_id IS NULL AND (
+        $3::text='admin' OR $3='agent' AND (t.routed_team_id=ANY($2::uuid[]) OR t.primary_assignee_id=$1 OR EXISTS(SELECT 1 FROM ticket_co_assignees c WHERE c.ticket_id=t.id AND c.user_id=$1))
+        OR $3='requester' AND (t.requester_id=$1 OR EXISTS(SELECT 1 FROM ticket_followers f WHERE f.ticket_id=t.id AND f.user_id=$1)))
+      AND (cardinality($6::text[])=0 OR priority.key=ANY($6))
+      AND (cardinality($7::text[])=0 OR status.key=ANY($7))
+      AND (cardinality($8::uuid[])=0 OR t.routed_team_id=ANY($8))
+      AND ($9::text<>'me' OR t.primary_assignee_id=$1 OR EXISTS(SELECT 1 FROM ticket_co_assignees c WHERE c.ticket_id=t.id AND c.user_id=$1))
+      AND ($9<>'unassigned' OR t.primary_assignee_id IS NULL)
+      AND ($10::text<>'mine' OR t.requester_id=$1)
+      AND ($10<>'following' OR EXISTS(SELECT 1 FROM ticket_followers f WHERE f.ticket_id=t.id AND f.user_id=$1))
+      AND ($10<>'waiting' OR status.key='waiting_on_requester')
+      AND ($11::uuid[] IS NULL OR t.id=ANY($11))
+      ORDER BY t.updated_at DESC,t.ticket_number DESC,t.id DESC LIMIT $4 OFFSET $5
+    `,[user.id,user.teamIds,workspace,limit,offset,filter.priorities,filter.statuses,filter.teams,filter.assignee,filter.scope,filter.overdueIds]);
+    return {tickets:result.rows.map(row=>this.toView(row)),total:Number(result.rows[0]?.total??0)};
   }
 
   async searchForWorkspace(user: AuthUser, workspace: WorkspaceRole, query: string): Promise<TicketView[]> {
@@ -177,7 +211,7 @@ export class TicketsRepository {
       JOIN ticket_statuses status ON status.id = t.status_id
       JOIN teams team ON team.id = t.routed_team_id
       LEFT JOIN users assignee ON assignee.id = t.primary_assignee_id
-      WHERE (
+      WHERE t.merged_into_ticket_id IS NULL AND (
         $3::text = 'admin'
         OR (
           $3::text = 'agent'
@@ -240,6 +274,7 @@ export class TicketsRepository {
         t.custom_fields,
         t.created_at,
         t.updated_at
+        ,t.merged_into_ticket_id
       FROM tickets t
       JOIN users requester ON requester.id = t.requester_id
       JOIN ticket_categories category ON category.id = t.category_id
@@ -263,6 +298,7 @@ export class TicketsRepository {
     `, [ticketId, user.id, user.teamIds, workspace]);
     const row = result.rows[0];
     if (!row) throw new NotFoundException("That ticket is unavailable.");
+    if (row.merged_into_ticket_id) return this.getForWorkspace(user, workspace, row.merged_into_ticket_id);
 
     const comments = await this.database.query<{
       id: string;
@@ -271,9 +307,10 @@ export class TicketsRepository {
       body: string;
       is_internal: boolean;
       created_at: Date;
+      origin_ticket_number: string | null;
     }>(`
       SELECT comment.id, comment.author_id, author.display_name AS author_name,
-        comment.body, comment.is_internal, comment.created_at
+        comment.body, comment.is_internal, comment.created_at, CAST(comment.origin_ticket_number AS text) AS origin_ticket_number
       FROM ticket_comments comment
       JOIN users author ON author.id = comment.author_id
       WHERE comment.ticket_id = $1 AND ($2::text <> 'requester' OR comment.is_internal = false)
@@ -282,7 +319,7 @@ export class TicketsRepository {
 
     const attachments = await this.database.query<TicketAttachmentRow>(`
       SELECT attachment.id, attachment.comment_id, attachment.original_name,
-        attachment.content_type, attachment.size_bytes::text, attachment.created_at
+        attachment.content_type, attachment.size_bytes::text, attachment.created_at, CAST(attachment.origin_ticket_number AS text) AS origin_ticket_number
       FROM ticket_attachments attachment
       LEFT JOIN ticket_comments comment ON comment.id = attachment.comment_id
       WHERE attachment.ticket_id = $1
@@ -297,9 +334,10 @@ export class TicketsRepository {
       details: Record<string, unknown>;
       reason: string | null;
       created_at: Date;
+      origin_ticket_number: string | null;
     }>(`
       SELECT activity.id::text, COALESCE(actor.display_name, 'System') AS actor_name,
-        activity.event_key, activity.details, activity.reason, activity.created_at
+        activity.event_key, activity.details, activity.reason, activity.created_at, CAST(activity.origin_ticket_number AS text) AS origin_ticket_number
       FROM ticket_activity activity
       LEFT JOIN users actor ON actor.id = activity.actor_id
       WHERE activity.ticket_id = $1
@@ -367,6 +405,7 @@ export class TicketsRepository {
         details: event.details ?? {},
         reason: event.reason,
         createdAt: event.created_at.toISOString(),
+        originTicketNumber: event.origin_ticket_number,
       })),
       coAssignees,
       followers,
@@ -697,11 +736,17 @@ export class TicketsRepository {
       id: string;
       display_name: string;
       team_ids: string[];
+      open_ticket_count: string;
       }>(`
         SELECT user_record.id, user_record.display_name,
-          COALESCE(array_agg(DISTINCT membership.team_id::text) FILTER (WHERE membership.team_id IS NOT NULL), '{}') AS team_ids
+          COALESCE(array_agg(DISTINCT membership.team_id::text) FILTER (WHERE membership.team_id IS NOT NULL), '{}') AS team_ids,
+          COUNT(DISTINCT workload.id) FILTER (WHERE workload_status.state_group NOT IN ('resolved','closed','cancelled'))::text AS open_ticket_count
         FROM users user_record
         LEFT JOIN team_memberships membership ON membership.user_id = user_record.id
+        LEFT JOIN tickets workload ON workload.primary_assignee_id = user_record.id
+          AND workload.routed_team_id = (SELECT routed_team_id FROM tickets WHERE id = $1)
+          AND workload.merged_into_ticket_id IS NULL
+        LEFT JOIN ticket_statuses workload_status ON workload_status.id = workload.status_id
         WHERE user_record.is_active = true
           AND EXISTS (
             SELECT 1 FROM user_roles user_role
@@ -711,7 +756,7 @@ export class TicketsRepository {
           )
         GROUP BY user_record.id
         ORDER BY lower(user_record.display_name), user_record.id
-      `),
+      `, [ticketId]),
     ]);
     return {
       teams: teams.rows,
@@ -719,6 +764,7 @@ export class TicketsRepository {
         id: agent.id,
         displayName: agent.display_name,
         teamIds: agent.team_ids,
+        openTicketCount: Number(agent.open_ticket_count),
       })),
     };
   }
@@ -1256,6 +1302,7 @@ export class TicketsRepository {
     body: string;
     is_internal: boolean;
     created_at: Date;
+    origin_ticket_number?: string | null;
   }): TicketCommentView {
     return {
       id: comment.id,
@@ -1264,6 +1311,7 @@ export class TicketsRepository {
       body: comment.body,
       isInternal: comment.is_internal,
       createdAt: comment.created_at.toISOString(),
+      originTicketNumber: comment.origin_ticket_number ?? null,
     };
   }
 
@@ -1275,6 +1323,7 @@ export class TicketsRepository {
       contentType: attachment.content_type,
       sizeBytes: Number(attachment.size_bytes),
       createdAt: attachment.created_at.toISOString(),
+      originTicketNumber: attachment.origin_ticket_number ?? null,
     };
   }
 }

@@ -64,21 +64,23 @@ const SCOPED_TICKETS = `
   JOIN ticket_priorities priority ON priority.id = t.priority_id
   JOIN teams team ON team.id = t.routed_team_id
   LEFT JOIN users assignee ON assignee.id = t.primary_assignee_id
-  WHERE
-    $3::text = 'admin'
-    OR (
-      $3::text = 'agent'
-      AND (
-        t.routed_team_id = ANY($2::uuid[])
-        OR t.primary_assignee_id = $1
-        OR EXISTS (SELECT 1 FROM ticket_co_assignees ca WHERE ca.ticket_id = t.id AND ca.user_id = $1)
+  WHERE t.merged_into_ticket_id IS NULL
+    AND (
+      $3::text = 'admin'
+      OR (
+        $3::text = 'agent'
+        AND (
+          t.routed_team_id = ANY($2::uuid[])
+          OR t.primary_assignee_id = $1
+          OR EXISTS (SELECT 1 FROM ticket_co_assignees ca WHERE ca.ticket_id = t.id AND ca.user_id = $1)
+        )
       )
-    )
-    OR (
-      $3::text = 'requester'
-      AND (
-        t.requester_id = $1
-        OR EXISTS (SELECT 1 FROM ticket_followers tf WHERE tf.ticket_id = t.id AND tf.user_id = $1)
+      OR (
+        $3::text = 'requester'
+        AND (
+          t.requester_id = $1
+          OR EXISTS (SELECT 1 FROM ticket_followers tf WHERE tf.ticket_id = t.id AND tf.user_id = $1)
+        )
       )
     )
 `;
@@ -106,7 +108,7 @@ export class DashboardService {
     @Optional() private readonly organizationSettings?: OrganizationSettingsService,
   ) {}
 
-  async getReports(user: AuthUser, workspace: WorkspaceRole, requestedFilters?: ReportFilters) {
+  async getReports(user: AuthUser, workspace: WorkspaceRole, requestedFilters?: ReportFilters, includeDetails=true) {
     if (workspace === "requester" || !canUseWorkspace(user, workspace)) {
       throw new ForbiddenException("Reports are available to staff in their workspace.");
     }
@@ -157,14 +159,14 @@ export class DashboardService {
         FROM days LEFT JOIN filtered scoped ON (scoped.created_at AT TIME ZONE $9)::date = days.day OR (scoped.resolved_at AT TIME ZONE $9)::date = days.day
         GROUP BY days.day ORDER BY days.day
       `, values),
-      this.database.query<{ ticketNumber: string; title: string; requester: string; team: string; assignee: string | null; priority: string; status: string; createdAt: Date; resolvedAt: Date | null }>(`
+      includeDetails ? this.database.query<{ ticketNumber: string; title: string; requester: string; team: string; assignee: string | null; priority: string; status: string; createdAt: Date; resolvedAt: Date | null }>(`
         ${reportCte}
         SELECT ticket_number::text AS "ticketNumber", title, requester_name AS requester,
           team_name AS team, assignee_name AS assignee, priority_name AS priority,
           status_key AS status, created_at AS "createdAt", resolved_at AS "resolvedAt"
         FROM filtered WHERE (created_at AT TIME ZONE $9)::date BETWEEN $7::date AND $8::date
         ORDER BY created_at DESC, ticket_number DESC LIMIT 5001
-      `, values),
+      `, values) : Promise.resolve({rows:[] as Array<{ticketNumber:string;title:string;requester:string;team:string;assignee:string|null;priority:string;status:string;createdAt:Date;resolvedAt:Date|null}>}),
       this.database.query<{id:string;name:string}>(`WITH scoped AS (${SCOPED_TICKETS}) SELECT DISTINCT routed_team_id AS id,team_name AS name FROM scoped ORDER BY team_name`, [user.id,user.teamIds,workspace]),
       this.getSlaOverview(workspace, scopeValues, new Date()),
       this.getSlaCompliance(workspace, scopeValues, filters.from, filters.to, timeZone, settings),
@@ -212,6 +214,60 @@ export class DashboardService {
       daily.set(date,day);
     }
     return { ...totals, daily:[...daily.values()], truncated:rows.rows.length>5000 };
+  }
+
+  async exportReport(user:AuthUser,workspace:WorkspaceRole,requested:ReportFilters){
+    const report=await this.getReports(user,workspace,requested,false);
+    const timeZone=requested.timeZone||(await this.organizationSettings?.get())?.businessCalendar.timeZone||"UTC";
+    const values=[user.id,user.teamIds,workspace,requested.teamId,requested.priority,requested.statusKey,report.range.from,report.range.to,timeZone];
+    const db=this.database;
+    const cell=(value:unknown)=>{
+      const text=String(value??'');
+      const safe=/^[\s]*[=+@\-\t\r]/.test(text)?"'"+text:text;
+      return '"'+safe.replaceAll('"','""')+'"';
+    };
+    const line=(items:unknown[])=>items.map(cell).join(',')+'\r\n';
+    async function* rows(){
+      yield '\ufeff'+line(['From',report.range.from,'Through',report.range.to]);
+      yield line(['Metric','Value']);
+      yield line(['Tickets created in period',report.summary.total]);
+      yield line(['Open tickets created in period',report.summary.open]);
+      yield line(['Tickets resolved in period',report.summary.resolved]);
+      yield line(['Average resolution hours',report.summary.average_hours]);
+      yield line([]);
+      yield line(['Team workload for tickets created in period']);
+      yield line(['Team','Total','Open','Unassigned']);
+      for(const team of report.teams)yield line([team.name,team.total,team.open,team.unassigned]);
+      yield line([]);
+      yield line(['Daily volume']);
+      yield line(['Date','Created','Resolved']);
+      for(const day of report.volume)yield line([day.date,day.created,day.resolved]);
+      if(report.slaCompliance){
+        yield line([]);
+        yield line(['Service targets for tickets created in period','Count']);
+        yield line(['Responses met',report.slaCompliance.responseMet]);
+        yield line(['Responses missed',report.slaCompliance.responseBreached]);
+        yield line(['Resolutions met',report.slaCompliance.resolutionMet]);
+        yield line(['Resolutions missed',report.slaCompliance.resolutionBreached]);
+      }
+
+      yield line([]);
+      yield line(['Ticket','Title','Requester','Team','Assignee','Priority','Status','Created','Resolved']);
+      let lastDate:Date|null=null,lastNumber:string|null=null;
+      for(;;){
+        const batch: {rows:Array<{ticket_number:string;title:string;requester_name:string;team_name:string;assignee_name:string|null;priority_name:string;status_key:string;created_at:Date;resolved_at:Date|null}>} = await db.query<{ticket_number:string;title:string;requester_name:string;team_name:string;assignee_name:string|null;priority_name:string;status_key:string;created_at:Date;resolved_at:Date|null}>(`
+          WITH scoped AS (${SCOPED_TICKETS}), filtered AS (${FILTERED_REPORT_TICKETS})
+          SELECT ticket_number::text,title,requester_name,team_name,assignee_name,priority_name,status_key,created_at,resolved_at
+          FROM filtered WHERE (created_at AT TIME ZONE $9)::date BETWEEN $7::date AND $8::date
+            AND ($10::timestamptz IS NULL OR (created_at,ticket_number)<($10::timestamptz,$11::bigint))
+          ORDER BY created_at DESC,ticket_number DESC LIMIT 500
+        `,[...values,lastDate,lastNumber]);
+        for(const r of batch.rows)yield line([r.ticket_number,r.title,r.requester_name,r.team_name,r.assignee_name,r.priority_name,r.status_key,r.created_at.toISOString(),r.resolved_at?.toISOString()]);
+        if(batch.rows.length<500)break;
+        const last=batch.rows[batch.rows.length-1]!;lastDate=last.created_at;lastNumber=last.ticket_number;
+      }
+    }
+    return rows();
   }
 
   async getOverview(user: AuthUser, workspace: WorkspaceRole, now = new Date()) {
@@ -280,6 +336,7 @@ export class DashboardService {
             count(*) FILTER (WHERE status.state_group NOT IN ('resolved', 'closed', 'cancelled') AND t.primary_assignee_id IS NULL)::int AS unassigned_tickets
           FROM tickets t
           JOIN ticket_statuses status ON status.id = t.status_id
+          WHERE t.merged_into_ticket_id IS NULL
           GROUP BY t.routed_team_id
         ),
         team_agents AS (
@@ -347,6 +404,7 @@ export class DashboardService {
     resolutionAtRisk: number;
     resolutionBreached: number;
     attentionTickets: SlaTicketOverview[];
+    overdueTicketIds: string[];
   } | null> {
     if (workspace === "requester" || !this.organizationSettings) return null;
     const { businessCalendar, sla } = await this.organizationSettings.get();
@@ -374,6 +432,7 @@ export class DashboardService {
 
     const counts = { responseAtRisk: 0, responseBreached: 0, resolutionAtRisk: 0, resolutionBreached: 0 };
     const attentionTickets: SlaTicketOverview[] = [];
+    const overdueTicketIds: string[] = [];
     for (const ticket of candidates.rows) {
       const waitingPeriods = ticket.waiting_periods.map((period) => ({
         startedAt: new Date(period.startedAt),
@@ -386,6 +445,7 @@ export class DashboardService {
       if (response === "breached") counts.responseBreached += 1;
       if (resolution === "at_risk") counts.resolutionAtRisk += 1;
       if (resolution === "breached") counts.resolutionBreached += 1;
+      if (response === "breached" || resolution === "breached") overdueTicketIds.push(ticket.id);
       if (response || resolution) {
         attentionTickets.push({
           ticketId: ticket.id,
@@ -402,7 +462,7 @@ export class DashboardService {
       const severity = (ticket: SlaTicketOverview) => ticket.response === "breached" || ticket.resolution === "breached" ? 2 : 1;
       return severity(right) - severity(left) || left.ticketNumber.localeCompare(right.ticketNumber, undefined, { numeric: true });
     });
-    return { enabled: true, ...counts, attentionTickets: attentionTickets.slice(0, 6) };
+    return { enabled: true, ...counts, attentionTickets: attentionTickets.slice(0, 6), overdueTicketIds };
   }
 }
 

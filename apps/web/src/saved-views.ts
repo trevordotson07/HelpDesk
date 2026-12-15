@@ -3,6 +3,10 @@ export type SavedView = {
   name: string;
   color: string;
   priorityKeys: string[];
+  statusKeys?: string[];
+  teamIds?: string[];
+  assignee?: "any" | "me" | "unassigned";
+  overdueOnly?: boolean;
 };
 
 export type SavedViewsResponse = {

@@ -62,7 +62,7 @@ export interface TicketAssigneeView {
 
 export interface TicketAssignmentOptions {
   teams: Array<{ id: string; key: string; name: string }>;
-  agents: Array<TicketAssigneeView & { teamIds: string[] }>;
+  agents: Array<TicketAssigneeView & { teamIds: string[]; openTicketCount: number }>;
 }
 
 export interface TicketFollowerView {
@@ -90,6 +90,7 @@ export interface TicketCommentView {
   body: string;
   isInternal: boolean;
   createdAt: string;
+  originTicketNumber?: string | null;
 }
 
 export interface TicketAttachmentView {
@@ -99,6 +100,7 @@ export interface TicketAttachmentView {
   contentType: string;
   sizeBytes: number;
   createdAt: string;
+  originTicketNumber?: string | null;
 }
 
 export interface TicketActivityView {
@@ -108,6 +110,7 @@ export interface TicketActivityView {
   details: Record<string, unknown>;
   reason: string | null;
   createdAt: string;
+  originTicketNumber?: string | null;
 }
 
 export interface TicketSatisfactionFeedback {
